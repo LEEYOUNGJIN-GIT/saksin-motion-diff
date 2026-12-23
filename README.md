@@ -5,7 +5,7 @@
 [![Demo](https://img.shields.io/badge/demo-GitHub%20Pages-0d9488)](https://leeyoungjin-git.github.io/saksin-motion-diff/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)](https://www.python.org/)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-12b76a)
-![Tests](https://img.shields.io/badge/tests-unittest%2027%20passing-12b76a)
+![Tests](https://img.shields.io/badge/tests-unittest%2028%20passing-12b76a)
 ![Video stored](https://img.shields.io/badge/video%20stored-zero-2f5df5)
 
 **라이브 데모** → <https://leeyoungjin-git.github.io/saksin-motion-diff/>
@@ -26,6 +26,14 @@
 |---|---|
 | **Related Open-Source Demos 바닥글** | 같은 시리즈의 공개 데모 6종 상호 링크 (현재 페이지는 `aria-current` 로 표시) |
 | **모바일 보정** | ≤480px 폭에서 포즈 탭·버튼·카드 크기를 조정해 가로 스크롤이 없습니다 |
+
+### v0.5 — 기준(baseline) 안내 토글 + 변화량(Δ) 범례 칩
+
+| 기능 | 설명 |
+|---|---|
+| **기준 안내 콜라우트 + 토글** | 페이지 상단 `절대 점수는 없습니다 — 왜 어제의 나와 오늘의 나만 비교할까요?` 콜라우트를 누르면 접기/펼치기(`aria-expanded` 동기화)됩니다. 왜 0–100 점수·등급 없이 내 첫 세션(baseline)과의 변화량만 보는지 한눈에 설명합니다 |
+| **변화량 범례 칩** | 포즈 패널마다 `▲ + 각도 증가`, `▼ − 각도 감소`, `기준 세션`, `비교 세션` 색상 칩을 붙여 차트를 바로 읽을 수 있습니다 |
+| **테스트** | `python3 -m unittest discover -s tests` — 28개 테스트 (v0.5 안내 토글·범례 1개 포함) |
 
 ---
 

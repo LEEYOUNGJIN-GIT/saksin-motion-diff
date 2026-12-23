@@ -297,6 +297,20 @@ class TestHtmlReport(unittest.TestCase):
             self.assertIn(f"https://leeyoungjin-git.github.io/{slug}/", self.doc)
 
 
+    def test_v05_baseline_note_toggle_and_delta_legend(self):
+        for needle in ('id="baselineNote"', 'id="baselineToggle"', 'id="baselineBody"',
+                       'aria-expanded="true"', 'aria-controls="baselineBody"',
+                       "bnToggle.addEventListener", "baselineNote", "collapsed",
+                       "어제의 나와 오늘의 나만 비교합니다", "v0.5",
+                       'class="delta-legend"', 'class="dl-chip pos"', 'class="dl-chip neg"',
+                       'class="dl-chip base"', 'class="dl-chip cur"',
+                       "각도 증가", "각도 감소", "기준 세션", "비교 세션"):
+            self.assertIn(needle, self.doc)
+        # legend chip set repeated for every pose panel
+        self.assertEqual(self.doc.count('class="delta-legend"'), len(self.reports))
+        # toggle sits above the pose panels and collapses the body by default state
+        self.assertLess(self.doc.index('id="baselineNote"'), self.doc.index('id="poseTabs"'))
+
 
 if __name__ == "__main__":
     unittest.main()
