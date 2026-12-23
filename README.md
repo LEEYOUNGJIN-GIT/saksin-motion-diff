@@ -1,0 +1,174 @@
+# sākṣin-motion-diff
+
+> **Privacy-first motion delta library** — measure your own stability, symmetry, and ROM drift over time (no scoring)
+
+[![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)](https://www.python.org/)
+![Dependencies](https://img.shields.io/badge/dependencies-none-12b76a)
+![Tests](https://img.shields.io/badge/tests-unittest%2020%20passing-12b76a)
+![Video stored](https://img.shields.io/badge/video%20stored-zero-2f5df5)
+
+---
+
+## 철학 — **sākṣin(साक्षिन्), "목격자"**
+
+> **오늘의 나를 어제의 나와 비교합니다. 누구의 "정답 자세"와도 비교하지 않습니다.**
+
+AI 요가·운동 앱은 대개 "정답 각도와 얼마나 가까운가"를 100점 만점으로 채점합니다.
+하지만 몸은 사람마다 다르고, 어제와 오늘도 다릅니다. 채점은 **낙인**을 남기고 **비교**를
+만들 뿐입니다.
+
+`sākṣin-motion-diff` 는 **판단하지 않고 지켜보는 것(witnessing)** 에 집중합니다.
+
+- **기준선은 "Day 1의 나"** — 기성 이상형이 아니라 내 가장 이른 세션과의 차이만 봅니다.
+- **점수·등급 없음** — 이 코드베이스는 0–100 점수, 등급, 합격/불합격 판정을 만들지 않습니다.
+- **영상 저장 없음** — 정규화된 키포인트 좌표 프레임(JSON)만 다룹니다. 영상·이미지는 다루지 않습니다.
+- **델타(Δ)만 말합니다** — 관절 각도 변화, 좌우 대칭 비율 변화, 흔들림(sway) 변화, ROM 변화.
+
+---
+
+## 제공하는 것
+
+### 1) `saksin` 패키지 (표준 라이브러리만 사용)
+
+| 함수 | 설명 |
+|---|---|
+| `angle_between(a, b, c)` | 세 점 a–b–c의 **b에서의 내각**(도, 0–180). 2D/3D 모두 지원 |
+| `frame_angles(frames, triplet)` | 프레임별 관절 각도 리스트 |
+| `mean_angle(frames, triplet, trim_ratio=0.1)` | 앞뒤 10%를 잘라낸 평균 관절 각도 |
+| `rom_deg(frames, triplet, trim_ratio=0.1)` | 세션 내 관절 각도 **가동범위**(max − min) |
+| `symmetry_ratio(frames, left_triplet, right_triplet)` | 좌우 대칭 비율 = `min(L, R) / max(L, R)` ∈ (0, 1], 1.000 = 완전 대칭 |
+| `sway_variance(frames, landmark)` | 연속 프레임 간 위치 변화의 제곱평균 `mean(\|p[t] − p[t−1]\|²)` (정규화 좌표²) |
+| `sway_rms(frames, landmark)` | 위 값의 제곱근 (정규화 좌표 단위) |
+| `rom_drift(sessions, triplet)` | 세션 여러 날에 걸친 **평균 각도·ROM 추이** + 기준 세션 대비 델타 |
+| `compare_to_baseline(baseline, current, spec)` | 한 포즈의 **기준(baseline) 대비** 각도·대칭·흔들림 종합 비교 |
+| `POSE_SPECS` (`saksin.specs`) | 타다사나 · 브릭샤사나 · 비라바드라사나 II 의 랜드마크 트리플릿 정의 |
+
+```python
+from saksin.metrics import angle_between, symmetry_ratio, sway_variance, rom_drift, compare_to_baseline
+from saksin.specs import POSE_SPECS
+
+angle_between([0, 0], [1, 0], [1, 1])   # 90.0
+```
+
+### 2) 합성 멀티데이 샘플 — Day 1 / Day 7 / Day 30
+
+`data/sample_sessions.json` — 3개 포즈 × 3개 시점 = **9 세션 × 20 프레임**,
+각 프레임은 12개 랜드마크의 정규화 좌표 `[x, y]` (0–1, y 아래로).
+
+| 포즈 | Day 1 | Day 7 | Day 30 |
+|---|---|---|---|
+| `tadasana` (타다사나) | 2026-11-24 | 2026-11-30 | 2026-12-23 |
+| `vrksasana` (브릭샤사나) | 2026-11-24 | 2026-11-30 | 2026-12-23 |
+| `virabhadrasana_2` (비라바드라사나 II) | 2026-11-24 | 2026-11-30 | 2026-12-23 |
+
+- **전부 합성(synthetic) 데이터**입니다. 실존 인물의 영상·세션에서 나온 값이 아닙니다.
+- 프레임 구조:
+
+```json
+{
+  "session_id": "tadasana-d01",
+  "pose": "tadasana",
+  "day": 1,
+  "date": "2026-11-24",
+  "fps": 30,
+  "frames": [
+    {"t": 0.0, "landmarks": {"LEFT_SHOULDER": [0.445, 0.300], "RIGHT_SHOULDER": [0.555, 0.300], "...": [0.0, 0.0]}}
+  ]
+}
+```
+
+### 3) CLI 데모 + 단독 HTML 리포트 (`docs/index.html`)
+
+```bash
+python3 scripts/demo_diff.py
+# 또는
+python3 scripts/demo_diff.py --input data/sample_sessions.json --output docs/index.html
+```
+
+- 터미널: 포즈별 관절 각도(Δ), ROM(Δ), 좌우 대칭(Δ), 흔들림(Δ%) 표를 출력합니다.
+- `docs/index.html`: 요약 카드 + 포즈별 **인라인 SVG** 차트
+  - 관절 각도 변화 diverging bars (Δ°)
+  - 흔들림(sway RMS) Day 1 / Day 7 / Day 30 막대
+  - 좌우 대칭 비율 Day 1 vs 최근 막대
+  - 세션별 각도·ROM 표
+  - 외부 CSS·JS·폰트 요청 0건, **점수/등급 표현 없음**.
+
+실행 결과 예시(샘플 데이터, Day 1 → Day 30):
+
+```text
+=== 타다사나 (산 자세) — Day 1 (2026-11-24) → Day 30 (2026-12-23) ===
+  관절                      Day 1   Day 30       변화   ROM D1  ROM D30    ROM 변화
+  left_knee               167.7    177.2     +9.5      8.8      5.1      -3.7
+  right_knee              169.8    176.9     +7.2     16.3      4.6     -11.7
+  ...
+  좌우 대칭[knees]  0.988 → 0.998 (+0.011)
+  흔들림(sway RMS, LEFT_HIP)  0.00681 → 0.00311 (-54.3%)
+```
+
+- 종료코드: `0` 정상, `2` 입력 오류
+
+### 4) 단위 테스트
+
+```bash
+python3 -m unittest discover -s tests -v
+```
+
+```text
+Ran 20 tests in 0.008s
+
+OK
+```
+
+검증: 각도 90°/180°/45°·3D·dict 포인트·퇴화 입력, 트림 평균·ROM, 좌우 대칭 비율,
+정지/진동/3D 흔들림(sway variance), `rom_drift` 정렬·델타, `compare_to_baseline`,
+샘플 세션 구조 및 Day 1 → Day 30 흔들림 감소.
+
+---
+
+## 프로젝트 구조
+
+```text
+saksin-motion-diff/
+├── saksin/
+│   ├── __init__.py       # 공개 API 재노출
+│   ├── metrics.py        # angle_between · symmetry_ratio · sway_variance · rom_drift · compare_to_baseline
+│   └── specs.py          # POSE_SPECS (3개 포즈 랜드마크 트리플릿)
+├── data/
+│   └── sample_sessions.json   # 합성 Day 1/7/30 세션 9개
+├── scripts/
+│   └── demo_diff.py      # CLI 데모 + docs/index.html 생성
+├── tests/
+│   └── test_metrics.py   # 단위 테스트 20개
+├── docs/
+│   └── index.html        # 생성된 HTML 요약 (GitHub Pages 루트)
+├── .gitignore
+└── README.md
+```
+
+---
+
+## 왜 "점수"가 없나요? — 설계 의도
+
+1. **개인차 무시** — 고관절 각도, 팔 길이, 유연성은 사람마다 다릅니다. 하나의 "이상 각도"는
+   대부분의 사람에게 틀린 기준입니다.
+2. **비교의 기준은 내 이력** — 관심사는 "어제보다 나아졌는가/달라졌는가"이지, 남과의 순위가 아닙니다.
+3. **심리적 안전** — 점수는 좌절과 포기를 부릅니다. 델타는 조정과 탐색을 부릅니다.
+4. **온디바이스·프라이버시** — 영상이 서버에 쌓이지 않으므로, 남는 것은 당신의 좌표 기록뿐입니다.
+
+---
+
+## 로드맵
+
+- [ ] MediaPipe Pose 프레임 추출 스크립트(온디바이스 브라우저)와 JSON 스키마 계약 정리
+- [ ] 세션 리뷰 노트(느낌·통증·컨디션) 결합 기록
+- [ ] 다중 포즈·다중 각도 시계열 추이(주/월) 비교 뷰
+- [ ] 3D keypoints 입력 시 깊이 축(occlusion) 신뢰도 표시
+- [ ] 영어 UI 병기
+
+---
+
+## 주의 / 라이선스
+
+- 이 도구는 관찰·기록 보조 도구이며 의학적 진단·치료가 아닙니다. 통증·부상 시 전문가와 상담하세요.
+- 샘플 데이터는 전부 합성이며 실존 인물의 영상·세션 정보를 포함하지 않습니다.
+- 표준 라이브러리만 사용하며 상업적 활용·수정·재배포에 제약이 없습니다.

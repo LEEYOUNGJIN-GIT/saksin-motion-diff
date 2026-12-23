@@ -1,0 +1,230 @@
+"""tests/test_metrics.py — saksin.metrics 단위 테스트 (표준 unittest)."""
+from __future__ import annotations
+
+import json
+import math
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from saksin.metrics import (  # noqa: E402
+    angle_between,
+    compare_to_baseline,
+    frame_angles,
+    mean_angle,
+    rom_deg,
+    rom_drift,
+    sway_rms,
+    sway_variance,
+    symmetry_ratio,
+)
+from saksin.specs import POSE_SPECS  # noqa: E402
+
+
+def _point_for_angle(angle_deg: float) -> tuple[float, float]:
+    """Vertex B so that angle A(0,0) – B – C(1,0) equals angle_deg."""
+    h = 0.5 / math.tan(math.radians(angle_deg) / 2.0)
+    return (0.5, h)
+
+
+def _frames_angle(prefix: str, angle_deg: float, n: int = 12) -> list[dict]:
+    bx, by = _point_for_angle(angle_deg)
+    return [
+        {"t": i / 30.0, "landmarks": {
+            f"{prefix}_A": [0.0, 0.0], f"{prefix}_B": [bx, by], f"{prefix}_C": [1.0, 0.0],
+        }}
+        for i in range(n)
+    ]
+
+
+def _merge_frames(*frame_lists: list[dict]) -> list[dict]:
+    n = len(frame_lists[0])
+    out = []
+    for i in range(n):
+        lms = {}
+        for fl in frame_lists:
+            lms.update(fl[i]["landmarks"])
+        out.append({"t": i / 30.0, "landmarks": lms})
+    return out
+
+
+class TestAngleBetween(unittest.TestCase):
+    def test_right_angle_2d(self):
+        self.assertAlmostEqual(angle_between((0, 0), (1, 0), (1, 1)), 90.0, places=6)
+
+    def test_straight_angle(self):
+        self.assertAlmostEqual(angle_between((0, 0), (0, 1), (0, 2)), 180.0, places=6)
+
+    def test_45_deg(self):
+        self.assertAlmostEqual(angle_between((1, 0), (0, 0), (1, 1)), 45.0, places=6)
+
+    def test_3d_and_dict_points(self):
+        a = {"x": 1.0, "y": 0.0, "z": 0.0}
+        b = {"x": 0.0, "y": 0.0, "z": 0.0}
+        c = {"x": 1.0, "y": 1.0, "z": 0.0}
+        self.assertAlmostEqual(angle_between(a, b, c), 45.0, places=6)
+        self.assertAlmostEqual(angle_between((0, 0, 0), (1, 0, 0), (0, 1, 0)), 45.0, places=6)
+
+    def test_degenerate_raises(self):
+        with self.assertRaises(ValueError):
+            angle_between((0, 0), (0, 0), (1, 0))
+
+
+class TestAngleSeries(unittest.TestCase):
+    def test_frame_angles_and_mean(self):
+        frames = _frames_angle("X", 90.0)
+        vals = frame_angles(frames, ["X_A", "X_B", "X_C"])
+        self.assertEqual(len(vals), 12)
+        self.assertTrue(all(abs(v - 90.0) < 1e-6 for v in vals))
+        self.assertAlmostEqual(mean_angle(frames, ["X_A", "X_B", "X_C"]), 90.0, places=6)
+
+    def test_missing_landmark_raises(self):
+        frames = [{"t": 0, "landmarks": {"A": [0, 0]}}]
+        with self.assertRaises(ValueError):
+            frame_angles(frames, ["A", "B", "C"])
+
+    def test_rom(self):
+        bx, by = _point_for_angle(90.0)
+        frames = []
+        for i, ang in enumerate([80.0, 90.0, 100.0, 90.0, 85.0]):
+            b = _point_for_angle(ang)
+            frames.append({"t": i / 30, "landmarks": {"A": [0, 0], "B": list(b), "C": [1, 0]}})
+        # trim 0 to keep all five frames
+        self.assertAlmostEqual(rom_deg(frames, ["A", "B", "C"], trim_ratio=0.0), 20.0, places=4)
+
+    def test_trim_drops_outliers(self):
+        frames = []
+        for ang in [10.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0, 90.0]:
+            b = _point_for_angle(ang)
+            frames.append({"t": 0, "landmarks": {"A": [0, 0], "B": list(b), "C": [1, 0]}})
+        # trimming 10% of each side removes the 10° first frame
+        self.assertAlmostEqual(mean_angle(frames, ["A", "B", "C"], trim_ratio=0.1), 90.0, places=4)
+
+
+class TestSymmetry(unittest.TestCase):
+    def test_perfect_symmetry(self):
+        frames = _merge_frames(_frames_angle("L", 90.0), _frames_angle("R", 90.0))
+        r = symmetry_ratio(frames, ["L_A", "L_B", "L_C"], ["R_A", "R_B", "R_C"])
+        self.assertAlmostEqual(r, 1.0, places=6)
+
+    def test_left_right_ratio(self):
+        frames = _merge_frames(_frames_angle("L", 100.0), _frames_angle("R", 80.0))
+        r = symmetry_ratio(frames, ["L_A", "L_B", "L_C"], ["R_A", "R_B", "R_C"])
+        self.assertAlmostEqual(r, 80.0 / 100.0, places=6)
+
+
+class TestSway(unittest.TestCase):
+    def test_static_is_zero(self):
+        frames = [{"t": i / 30, "landmarks": {"LEFT_HIP": [0.5, 0.5]}} for i in range(10)]
+        self.assertAlmostEqual(sway_variance(frames, "LEFT_HIP"), 0.0, places=12)
+        self.assertAlmostEqual(sway_rms(frames, "LEFT_HIP"), 0.0, places=12)
+
+    def test_oscillation(self):
+        # alternating x: 0.5±0.01 → every step moves 0.02 → squared displacement 0.0004
+        frames = [
+            {"t": i / 30, "landmarks": {"LEFT_HIP": [0.5 + (0.01 if i % 2 else -0.01), 0.5]}}
+            for i in range(10)
+        ]
+        self.assertAlmostEqual(sway_variance(frames, "LEFT_HIP"), 0.0004, places=10)
+        self.assertAlmostEqual(sway_rms(frames, "LEFT_HIP"), 0.02, places=8)
+
+    def test_3d_sway(self):
+        frames = [
+            {"t": i / 30, "landmarks": {"H": [0.5, 0.5, 0.1 * i]}}
+            for i in range(5)
+        ]
+        # each step dz = 0.1 → squared 0.01
+        self.assertAlmostEqual(sway_variance(frames, "H"), 0.01, places=10)
+
+
+class TestDriftAndBaseline(unittest.TestCase):
+    def setUp(self):
+        # sessions with left knee angle 150 → 160 → 175 and small ROM
+        def sess(sid, day, ang):
+            bx, by = _point_for_angle(ang)
+            fr = [
+                {"t": i / 30, "landmarks": {
+                    "LEFT_HIP": [0.0, 0.0], "LEFT_KNEE": [bx, by], "LEFT_ANKLE": [1.0, 0.0],
+                    "RIGHT_HIP": [0.0, 0.0], "RIGHT_KNEE": [bx, by], "RIGHT_ANKLE": [1.0, 0.0],
+                }}
+                for i in range(10)
+            ]
+            return {"session_id": sid, "pose": "tadasana", "day": day, "date": f"2026-01-{day:02d}",
+                    "frames": fr}
+
+        self.sessions = [sess("s30", 30, 170.0), sess("s1", 1, 150.0), sess("s7", 7, 160.0)]
+        self.spec = {
+            "name_ko": "테스트",
+            "angles": {"left_knee": ["LEFT_HIP", "LEFT_KNEE", "LEFT_ANKLE"],
+                       "right_knee": ["RIGHT_HIP", "RIGHT_KNEE", "RIGHT_ANKLE"]},
+            "symmetry_pairs": {"knees": ("left_knee", "right_knee")},
+            "sway_landmark": "LEFT_HIP",
+        }
+
+    def test_rom_drift_order_and_deltas(self):
+        rows = rom_drift(self.sessions, ["LEFT_HIP", "LEFT_KNEE", "LEFT_ANKLE"])
+        self.assertEqual([r["day"] for r in rows], [1, 7, 30])
+        self.assertAlmostEqual(rows[0]["mean_deg"], 150.0, places=4)
+        self.assertAlmostEqual(rows[1]["delta_mean_deg"], 10.0, places=4)
+        self.assertAlmostEqual(rows[2]["delta_mean_deg"], 20.0, places=4)
+        self.assertEqual(rows[0]["delta_rom_deg"], 0.0)
+
+    def test_compare_to_baseline(self):
+        s1 = next(s for s in self.sessions if s["day"] == 1)
+        s30 = next(s for s in self.sessions if s["day"] == 30)
+        c = compare_to_baseline(s1, s30, self.spec)
+        self.assertEqual(c["day_span"], 29)
+        self.assertAlmostEqual(c["angles"]["left_knee"]["delta_mean"], 20.0, places=4)
+        self.assertAlmostEqual(c["symmetry"]["knees"]["baseline"], 1.0, places=5)
+        self.assertAlmostEqual(c["symmetry"]["knees"]["current"], 1.0, places=5)
+        self.assertIn("change_pct", c["sway"])
+
+    def test_compare_detects_asymmetry_change(self):
+        s1 = next(s for s in self.sessions if s["day"] == 1)
+        s30 = next(s for s in self.sessions if s["day"] == 30)
+        # bend the right leg less in the current session → symmetry ratio drops
+        bx, by = _point_for_angle(150.0)
+        for f in s30["frames"]:
+            f["landmarks"]["RIGHT_KNEE"] = [bx, by]
+        c = compare_to_baseline(s1, s30, self.spec)
+        self.assertLess(c["symmetry"]["knees"]["current"], 1.0)
+        self.assertLess(c["symmetry"]["knees"]["delta"], 0.0)
+
+
+class TestSampleSessions(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.doc = json.loads((REPO_ROOT / "data" / "sample_sessions.json").read_text(encoding="utf-8"))
+        cls.sessions = cls.doc["sessions"]
+
+    def test_shape(self):
+        self.assertEqual(len(self.sessions), 9)
+        self.assertEqual({s["day"] for s in self.sessions}, {1, 7, 30})
+        self.assertEqual({s["pose"] for s in self.sessions}, {"tadasana", "vrksasana", "virabhadrasana_2"})
+        for s in self.sessions:
+            self.assertEqual(len(s["frames"]), 20)
+            self.assertEqual(len(s["frames"][0]["landmarks"]), 12)
+
+    def test_sway_decreases_from_day1_to_day30(self):
+        for pose in ("tadasana", "vrksasana", "virabhadrasana_2"):
+            spec = POSE_SPECS[pose]
+            ss = sorted([s for s in self.sessions if s["pose"] == pose], key=lambda s: s["day"])
+            d1 = sway_rms(ss[0]["frames"], spec["sway_landmark"])
+            d30 = sway_rms(ss[-1]["frames"], spec["sway_landmark"])
+            self.assertGreater(d1, d30, f"{pose}: day1 sway should exceed day30 sway")
+
+    def test_compare_known_pose(self):
+        spec = POSE_SPECS["tadasana"]
+        ss = sorted([s for s in self.sessions if s["pose"] == "tadasana"], key=lambda s: s["day"])
+        c = compare_to_baseline(ss[0], ss[-1], spec)
+        self.assertEqual(c["day_span"], 29)
+        self.assertGreater(c["angles"]["left_knee"]["delta_mean"], 5.0)
+        self.assertGreater(c["symmetry"]["knees"]["delta"], 0.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
