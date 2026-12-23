@@ -5,7 +5,7 @@
 [![Demo](https://img.shields.io/badge/demo-GitHub%20Pages-0d9488)](https://leeyoungjin-git.github.io/saksin-motion-diff/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)](https://www.python.org/)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-12b76a)
-![Tests](https://img.shields.io/badge/tests-unittest%2026%20passing-12b76a)
+![Tests](https://img.shields.io/badge/tests-unittest%2027%20passing-12b76a)
 ![Video stored](https://img.shields.io/badge/video%20stored-zero-2f5df5)
 
 **라이브 데모** → <https://leeyoungjin-git.github.io/saksin-motion-diff/>
@@ -18,7 +18,14 @@
 | **포즈 선택 탭** | 타다사나 / 브릭샤사나 / 비라바드라사나 II – 포즈를 골라 해당 관찰 패널 표시 |
 | **비교 구간 토글** | `Day 1 → Day 7` · `Day 1 → Day 30` · `Day 7 → Day 30` 등 세션 쌍을 선택하면 각도 변화·흔들림·좌우 대칭·ROM 표가 즉시 다시 그려짐 |
 | **JSON 리포트 내려받기** | 선택한 포즈·비교 구간의 델타만 담은 JSON 파일 다운로드 (점수·등급·목표 없음) |
-| **테스트** | `python3 -m unittest discover -s tests` — 26개 테스트 (기존 20 + HTML·무점수 언어 검사 6) |
+| **테스트** | `python3 -m unittest discover -s tests` — 27개 테스트 (기존 20 + HTML·무점수 언어 검사 6 + v0.4 관련 데모 1) |
+
+### v0.4 — Related Open-Source Demos 바닥글
+
+| 기능 | 설명 |
+|---|---|
+| **Related Open-Source Demos 바닥글** | 같은 시리즈의 공개 데모 6종 상호 링크 (현재 페이지는 `aria-current` 로 표시) |
+| **모바일 보정** | ≤480px 폭에서 포즈 탭·버튼·카드 크기를 조정해 가로 스크롤이 없습니다 |
 
 ---
 
@@ -127,7 +134,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 ```text
-Ran 20 tests in 0.008s
+Ran 27 tests in 0.008s
 
 OK
 ```
@@ -151,7 +158,7 @@ saksin-motion-diff/
 ├── scripts/
 │   └── demo_diff.py      # CLI 데모 + docs/index.html 생성
 ├── tests/
-│   └── test_metrics.py   # 단위 테스트 20개
+│   └── test_metrics.py   # 단위 테스트 27개
 ├── docs/
 │   └── index.html        # 생성된 HTML 요약 (GitHub Pages 루트)
 ├── .gitignore
@@ -177,6 +184,21 @@ saksin-motion-diff/
 - [ ] 다중 포즈·다중 각도 시계열 추이(주/월) 비교 뷰
 - [ ] 3D keypoints 입력 시 깊이 축(occlusion) 신뢰도 표시
 - [ ] 영어 UI 병기
+
+---
+
+## 관련 오픈소스 데모 (Related Open-Source Demos)
+
+같은 시리즈의 무의존(zero-dependency) 공개 데모 6종입니다 — 모두 GitHub Pages에서 바로 열립니다.
+
+| 데모 | 한 줄 소개 |
+|---|---|
+| [G2B·B2B KPI Dashboard](https://leeyoungjin-git.github.io/g2b-b2b-kpi-template/) | 주간 KPI·실적 대시보드 템플릿 |
+| [ICFR Control Tester](https://leeyoungjin-git.github.io/icfr-control-tester/) | 전표 이상치·SoD 내부통제 테스트 |
+| [Cognitive Ledger](https://leeyoungjin-git.github.io/cognitive-ledger/) | 의사결정 감사로그·인지편향 분석 |
+| [Personal Stress Engine](https://leeyoungjin-git.github.io/personal-stress-engine/) | 금리·환율·물가 → 현금흐름 스트레스 테스트 |
+| **Sākṣin Motion Diff** (이 저장소) | 프라이버시 우선 모션 델타 라이브러리 |
+| [Yoga Pose Check PoC](https://leeyoungjin-git.github.io/yoga-pose-check-poc/) | 온디바이스 요가 자세 각도 PoC |
 
 ---
 

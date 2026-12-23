@@ -287,6 +287,15 @@ class TestHtmlReport(unittest.TestCase):
         self.assertIn('note: "Deltas against your own earlier session only. No scores, grades or targets.', self.doc)
         self.assertIn('a.download = "saksin_report_', self.doc)
 
+    def test_v04_related_demos_footer(self):
+        for needle in ("related-demos", "Related Open-Source Demos",
+                       'href="https://leeyoungjin-git.github.io/saksin-motion-diff/" aria-current="page"',
+                       "@media (max-width:480px)"):
+            self.assertIn(needle, self.doc)
+        for slug in ("g2b-b2b-kpi-template", "icfr-control-tester", "cognitive-ledger",
+                     "personal-stress-engine", "yoga-pose-check-poc"):
+            self.assertIn(f"https://leeyoungjin-git.github.io/{slug}/", self.doc)
+
 
 
 if __name__ == "__main__":

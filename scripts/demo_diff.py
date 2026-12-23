@@ -6,6 +6,10 @@ Tadasana, Vrksasana and Virabhadrasana II), compares the latest session against
 the baseline for each pose, prints a delta-only summary and writes
 `docs/index.html` (inline CSS + SVG, zero external requests, zero scores).
 
+v0.4 추가
+  · Related Open-Source Demos 바닥글 — 6개 공개 데모 상호 링크
+  · 모발일(≤480px) 레이아웃 보정
+
 Usage:
     python3 scripts/demo_diff.py
     python3 scripts/demo_diff.py --input data/sample_sessions.json --output docs/index.html
@@ -29,6 +33,33 @@ DEFAULT_INPUT = REPO_ROOT / "data" / "sample_sessions.json"
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "index.html"
 
 TRIM_RATIO = 0.1
+
+DEMO_BASE = "https://leeyoungjin-git.github.io/"
+SISTER_DEMOS = [
+    ("g2b-b2b-kpi-template", "G2B·B2B KPI Dashboard", "주간 KPI·실적 대시보드 템플릿"),
+    ("icfr-control-tester", "ICFR Control Tester", "전표 이상치·SoD 내부통제 테스트"),
+    ("cognitive-ledger", "Cognitive Ledger", "의사결정 감사로그·인지편향 분석"),
+    ("personal-stress-engine", "Personal Stress Engine", "금리·환율·물가 → 현금흐름 스트레스 테스트"),
+    ("saksin-motion-diff", "Sākṣin Motion Diff", "프라이버시 우선 모션 델타 라이브러리"),
+    ("yoga-pose-check-poc", "Yoga Pose Check PoC", "온디바이스 요가 자세 각도 PoC"),
+]
+
+
+def related_demos_nav(current: str) -> str:
+    """모든 공개 데모가 공유하는 'Related Open-Source Demos' 바닥글."""
+    items = []
+    for slug, name, desc in SISTER_DEMOS:
+        cur = ' aria-current="page"' if slug == current else ""
+        items.append(
+            f'<li><a href="{DEMO_BASE}{slug}/"{cur} title="{html.escape(desc)}">{html.escape(name)}</a></li>'
+        )
+    return (
+        '<nav class="related-demos" aria-label="Related Open-Source Demos">\n'
+        '    <p class="rd-title">Related Open-Source Demos</p>\n'
+        '    <p class="rd-sub">같은 시리즈의 다른 오픈소스 데모 6종 — 모두 표준 라이브러리만 쓰는 무의존(zero-dependency) 데모입니다.</p>\n'
+        '    <ul class="rd-list">' + "".join(items) + '</ul>\n'
+        '  </nav>'
+    )
 
 
 class DemoError(Exception):
@@ -300,6 +331,16 @@ code{background:#f2f4f7;border-radius:4px;padding:1px 5px;font-size:12px}
 .btn{border:1px solid #0d9488;background:#0d9488;color:#fff;border-radius:10px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer}
 .btn:hover{filter:brightness(1.05)}
 .tb-label{font-size:12px;font-weight:700;color:#667085}
+.related-demos{margin:4px 0 0;padding:14px 16px;border:1px solid #e4e7ec;border-radius:14px;background:#fff}
+.related-demos .rd-title{margin:0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#667085}
+.related-demos .rd-sub{margin:4px 0 10px;font-size:12px;color:#667085}
+.related-demos .rd-list{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
+.related-demos a{display:inline-block;text-decoration:none;color:#344054;border:1px solid #e4e7ec;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:600;line-height:1.35}
+.related-demos a:hover{border-color:#475467;color:#101828}
+.related-demos a[aria-current="page"]{background:#101828;border-color:#101828;color:#fff}
+@media (max-width:480px){.top h1{font-size:22px}.panel{padding:16px 14px}.card .value{font-size:21px}.pose-tab{padding:7px 11px;font-size:12.5px}.btn{padding:7px 11px;font-size:12px}}
+@media (max-width:420px){.related-demos{padding:12px}.related-demos .rd-sub{font-size:11.5px}.related-demos a{font-size:11.5px;padding:4px 9px}}
+@media print{body{background:#fff}.top{background:#fff;color:#101828;padding:14px 0 10px;border-bottom:2px solid #101828}.top .eyebrow,.top .lead{color:#475467}.related-demos{display:none!important}.panel,.card{box-shadow:none;border-color:#98a2b3;break-inside:avoid}main{padding:12px 0}.table-wrap{overflow:visible}}
 """
 
 SK_JS = r"""
@@ -535,7 +576,7 @@ SK_JS = r"""
     var idx = currentCmpIndices(p);
     var cmp = compare(p, idx.bi, idx.ci);
     var payload = {
-      generated_by: "saksin-motion-diff v0.3", generated_at: new Date().toISOString(),
+      generated_by: "saksin-motion-diff v0.4", generated_at: new Date().toISOString(),
       pose: cmp.pose, name_ko: cmp.name_ko, name_en: cmp.name_en,
       baseline: cmp.baseline, current: cmp.current, day_span: cmp.day_span,
       angles: cmp.angles, symmetry: cmp.symmetry, sway: cmp.sway,
@@ -746,7 +787,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
 <body>
 <header class="top">
   <div class="wrap">
-    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.3</p>
+    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.4</p>
     <h1>오늘의 나를 어제의 나와 비교하기 <span class="tag">합성 샘플</span></h1>
     <p class="lead">점수·등급·이상적인 각도는 없습니다. Day 1 · Day 7 · Day 30 세션을 나란히 놓고 흔들림, 좌우 대칭, 가동범위(ROM)의 변화만 기록합니다. 영상은 저장되지 않습니다.</p>
   </div>
@@ -771,6 +812,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
     </ul>
     <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다.</p>
   </section>
+  {related_demos_nav("saksin-motion-diff")}
   <footer>
     <p>이 리포트는 <code>scripts/demo_diff.py</code> 가 <code>data/sample_sessions.json</code> 으로부터 자동 생성했습니다(표준 라이브러리만 사용, 외부 요청 없음). 합성 샘플 데이터이며 실존 인물의 영상·세션 정보가 아닙니다.</p>
   </footer>
