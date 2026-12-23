@@ -226,5 +226,68 @@ class TestSampleSessions(unittest.TestCase):
         self.assertGreater(c["symmetry"]["knees"]["delta"], 0.0)
 
 
+class TestHtmlReport(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "demo_diff", REPO_ROOT / "scripts" / "demo_diff.py")
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)  # type: ignore[union-attr]
+        cls.meta, cls.sessions = cls.mod.load_sessions(cls.mod.DEFAULT_INPUT)
+        cls.reports = cls.mod.build_pose_reports(cls.sessions)
+        cls.doc = cls.mod.render_html(cls.meta, cls.reports)
+
+    def test_render_has_core_parts(self):
+        for needle in ("<svg", "타다사나", "브릭샤사나", "비라바드라사나", "sākṣin", "합성 샘플"):
+            self.assertIn(needle, self.doc)
+
+    def test_v03_interactive_parts(self):
+        for needle in ('id="poseTabs"', 'class="pose-tab', 'pose-panel', 'data-role="chips"',
+                       'class="cmp-chip', 'class="btn report-dl"', 'data-role="delta"',
+                       'data-role="sway"', 'data-role="sym"', 'data-role="romtable"',
+                       'id="saksinData"', "function compare(", "function downloadReport(",
+                       "showPose", "svgDeltaBars", "svgTriBars", "svgSymmetryBars"):
+            self.assertIn(needle, self.doc)
+
+    def test_embedded_pose_data_roundtrip(self):
+        import re
+        m = re.search(r'<script id="saksinData" type="application/json">(.*?)</script>', self.doc, re.S)
+        self.assertIsNotNone(m)
+        data = json.loads(m.group(1).replace("<\\/", "</"))
+        poses = [p["pose"] for p in data["poses"]]
+        self.assertEqual(poses, ["tadasana", "vrksasana", "virabhadrasana_2"])
+        tada = data["poses"][0]
+        self.assertEqual([d["day"] for d in tada["days"]], [1, 7, 30])
+        self.assertIn("left_knee", tada["angles"])
+        self.assertEqual(set(tada["pairs"]), {"knees", "elbows"})
+        self.assertIn("mean", tada["days"][0]["angles"]["left_knee"])
+        self.assertIn("rom", tada["days"][0]["angles"]["left_knee"])
+        self.assertGreater(tada["days"][0]["symmetry"]["knees"], 0.9)
+        self.assertEqual(data["frames_per_session"], 20)
+
+    def test_chips_cover_three_pairs_per_pose(self):
+        # 3 days → 6 ordered pairs (bi != ci) per pose panel in SSR markup
+        self.assertEqual(self.doc.count('class="cmp-chip"') + self.doc.count('class="cmp-chip active"'),
+                         6 * len(self.reports))
+
+    def test_no_scoring_language(self):
+        lower = self.doc.lower()
+        for bad in ("/100", "100점", "점수:", "grade:", "ranking", "등급:"):
+            self.assertNotIn(bad, lower)
+        # "점수" only appears in the anti-scoring philosophy statements
+        for line in self.doc.splitlines():
+            if "점수" in line or "score" in line.lower():
+                self.assertTrue(
+                    ("없습니다" in line) or ("No scores" in line) or ("판단하지" in line),
+                    f"unexpected scoring wording: {line[:120]}",
+                )
+
+    def test_report_download_is_delta_only(self):
+        self.assertIn('note: "Deltas against your own earlier session only. No scores, grades or targets.', self.doc)
+        self.assertIn('a.download = "saksin_report_', self.doc)
+
+
+
 if __name__ == "__main__":
     unittest.main()

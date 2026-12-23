@@ -2,10 +2,23 @@
 
 > **Privacy-first motion delta library** — measure your own stability, symmetry, and ROM drift over time (no scoring)
 
+[![Demo](https://img.shields.io/badge/demo-GitHub%20Pages-0d9488)](https://leeyoungjin-git.github.io/saksin-motion-diff/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)](https://www.python.org/)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-12b76a)
-![Tests](https://img.shields.io/badge/tests-unittest%2020%20passing-12b76a)
+![Tests](https://img.shields.io/badge/tests-unittest%2026%20passing-12b76a)
 ![Video stored](https://img.shields.io/badge/video%20stored-zero-2f5df5)
+
+**라이브 데모** → <https://leeyoungjin-git.github.io/saksin-motion-diff/>
+*(GitHub Pages — `main` 브랜치 `/docs` 폴더에서 자동 배포.)*
+
+### v0.3 — 브라우저에서 포즈·비교 구간을 골라 보는 관찰 리포트
+
+| 기능 | 설명 |
+|---|---|
+| **포즈 선택 탭** | 타다사나 / 브릭샤사나 / 비라바드라사나 II – 포즈를 골라 해당 관찰 패널 표시 |
+| **비교 구간 토글** | `Day 1 → Day 7` · `Day 1 → Day 30` · `Day 7 → Day 30` 등 세션 쌍을 선택하면 각도 변화·흔들림·좌우 대칭·ROM 표가 즉시 다시 그려짐 |
+| **JSON 리포트 내려받기** | 선택한 포즈·비교 구간의 델타만 담은 JSON 파일 다운로드 (점수·등급·목표 없음) |
+| **테스트** | `python3 -m unittest discover -s tests` — 26개 테스트 (기존 20 + HTML·무점수 언어 검사 6) |
 
 ---
 

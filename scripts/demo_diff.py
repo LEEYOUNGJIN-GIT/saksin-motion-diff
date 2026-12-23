@@ -283,7 +283,332 @@ td.nowrap{white-space:nowrap}
 blockquote.philosophy{margin:0;padding:12px 16px;border-left:3px solid #0d9488;background:#f0fdfa;border-radius:0 10px 10px 0;font-size:13px;color:#134e4a}
 footer{color:#667085;font-size:12px}
 code{background:#f2f4f7;border-radius:4px;padding:1px 5px;font-size:12px}
+
+.pose-tabs{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.pose-tab{border:1px solid #d0d5dd;background:#fff;color:#344054;border-radius:12px;padding:8px 14px;font-size:13px;font-weight:700;cursor:pointer;display:flex;flex-direction:column;align-items:flex-start;gap:2px}
+.pose-tab .en{font-size:10.5px;font-weight:500;color:#98a2b3}
+.pose-tab:hover{border-color:#0d9488;color:#0d9488}
+.pose-tab.active{background:#0d9488;border-color:#0d9488;color:#fff}
+.pose-tab.active .en{color:#ccfbf1}
+.panel-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.panel-head h2{margin:0}
+.cmp-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0 4px}
+.cmp-chips{display:inline-flex;flex-wrap:wrap;gap:6px}
+.cmp-chip{border:1px solid #d0d5dd;background:#fff;color:#344054;border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;cursor:pointer}
+.cmp-chip:hover{border-color:#4f46e5;color:#4f46e5}
+.cmp-chip.active{background:#4f46e5;border-color:#4f46e5;color:#fff}
+.btn{border:1px solid #0d9488;background:#0d9488;color:#fff;border-radius:10px;padding:8px 14px;font-size:12.5px;font-weight:600;cursor:pointer}
+.btn:hover{filter:brightness(1.05)}
+.tb-label{font-size:12px;font-weight:700;color:#667085}
 """
+
+SK_JS = r"""
+(function () {
+  "use strict";
+  var DATA = JSON.parse(document.getElementById("saksinData").textContent);
+  var state = { pose: DATA.poses.length ? DATA.poses[0].pose : null, cmp: {} };
+  var $ = function (id) { return document.getElementById(id); };
+
+  function esc(v) {
+    return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, function (c) {
+      return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+    });
+  }
+  function niceCeiling(v) {
+    if (v <= 0) return 1.0;
+    var exp = Math.floor(Math.log10(v));
+    var muls = [1, 2, 2.5, 5, 10];
+    for (var i = 0; i < muls.length; i++) {
+      if (v <= muls[i] * Math.pow(10, exp)) return muls[i] * Math.pow(10, exp);
+    }
+    return Math.pow(10, exp + 1);
+  }
+  function poseData(key) {
+    for (var i = 0; i < DATA.poses.length; i++) if (DATA.poses[i].pose === key) return DATA.poses[i];
+    return null;
+  }
+
+  // ---------- 비교 (Python compare_to_baseline 과 같은 정의의 델타) ----------
+  function compare(p, bi, ci) {
+    var b = p.days[bi], c = p.days[ci];
+    var angles = {}, symmetry = {};
+    p.angles.forEach(function (name) {
+      var ab = b.angles[name], ac = c.angles[name];
+      angles[name] = {
+        baseline_mean: ab.mean, current_mean: ac.mean, delta_mean: ac.mean - ab.mean,
+        baseline_rom: ab.rom, current_rom: ac.rom, delta_rom: ac.rom - ab.rom
+      };
+    });
+    p.pairs.forEach(function (pair) {
+      var sb = b.symmetry[pair], sc = c.symmetry[pair];
+      symmetry[pair] = {baseline: sb, current: sc, delta: sc - sb};
+    });
+    var sway = null;
+    if (p.sway_landmark) {
+      var bs = b.sway, cs = c.sway;
+      sway = {
+        landmark: p.sway_landmark, baseline: bs, current: cs, delta: cs - bs,
+        change_pct: bs > 0 ? (cs - bs) / bs * 100.0 : 0.0
+      };
+    }
+    return {
+      pose: p.pose, name_ko: p.name_ko, name_en: p.name_en,
+      baseline: {session_id: b.session_id, day: b.day, date: b.date},
+      current: {session_id: c.session_id, day: c.day, date: c.date},
+      day_span: (c.day || 0) - (b.day || 0),
+      angles: angles, symmetry: symmetry, sway: sway
+    };
+  }
+
+  // ---------- SVG (Python 렌더와 동일 모양) ----------
+  function svgDeltaBars(items) {
+    if (!items.length) return "";
+    var width = 600, rowH = 30, ml = 150, mr = 64, mt = 16, mb = 12;
+    var height = mt + mb + rowH * items.length;
+    var pw = width - ml - mr;
+    var maxAbs = 0;
+    items.forEach(function (it) { if (Math.abs(it[1]) > maxAbs) maxAbs = Math.abs(it[1]); });
+    var scaleMax = niceCeiling(maxAbs || 1.0);
+    var zeroX = ml + pw / 2.0;
+    var out = ['<svg viewBox="0 0 ' + width + " " + height + '" width="100%" role="img" ' +
+      'aria-label="관절 각도 변화" xmlns="http://www.w3.org/2000/svg">'];
+    out.push('<line x1="' + zeroX.toFixed(1) + '" y1="' + mt + '" x2="' + zeroX.toFixed(1) + '" y2="' + (height - mb) + '" stroke="#cbd5e1" stroke-width="1.5"/>');
+    items.forEach(function (it, i) {
+      var label = it[0], val = it[1];
+      var y = mt + i * rowH;
+      var bw = pw / 2.0 * Math.min(Math.abs(val), scaleMax) / scaleMax;
+      var color = val >= 0 ? "#0d9488" : "#f79009";
+      var x = val >= 0 ? zeroX : zeroX - bw;
+      out.push('<text x="' + (ml - 10) + '" y="' + (y + 19) + '" text-anchor="end" font-size="12" fill="#344054">' + esc(label) + "</text>");
+      out.push('<rect x="' + x.toFixed(1) + '" y="' + (y + 6) + '" width="' + Math.max(bw, 1.5).toFixed(1) + '" height="16" rx="3" fill="' + color + '"/>');
+      var tx = val >= 0 ? (x + Math.max(bw, 1.5) + 6) : (x - 6);
+      var anchor = val >= 0 ? "start" : "end";
+      out.push('<text x="' + tx.toFixed(1) + '" y="' + (y + 19) + '" text-anchor="' + anchor + '" font-size="11.5" font-weight="700" fill="#344054">' +
+        (val >= 0 ? "+" : "") + val.toFixed(1) + "°</text>");
+    });
+    out.push('<text x="' + zeroX.toFixed(1) + '" y="' + (height - 1) + '" text-anchor="middle" font-size="10.5" fill="#98a2b3">0°  (← 감소 · 증가 →)</text>');
+    out.push("</svg>");
+    return out.join("");
+  }
+
+  function svgTriBars(series, valueKey, fmt) {
+    var n = series.length;
+    if (!n) return "";
+    var width = 600, height = 210, ml = 46, mr = 14, mt = 22, mb = 40;
+    var pw = width - ml - mr, ph = height - mt - mb;
+    var maxV = 0;
+    series.forEach(function (s) { if (s[valueKey] > maxV) maxV = s[valueKey]; });
+    var vmax = niceCeiling(maxV * 1.08);
+    var out = ['<svg viewBox="0 0 ' + width + " " + height + '" width="100%" role="img" ' +
+      'aria-label="' + esc(valueKey) + ' 비교" xmlns="http://www.w3.org/2000/svg">'];
+    for (var i = 0; i < 4; i++) {
+      var val = vmax * i / 3, y = mt + ph - ph * i / 3;
+      out.push('<line x1="' + ml + '" y1="' + y.toFixed(1) + '" x2="' + (width - mr) + '" y2="' + y.toFixed(1) + '" stroke="#eef0f3" stroke-width="1"/>');
+      out.push('<text x="' + (ml - 8) + '" y="' + (y + 4).toFixed(1) + '" text-anchor="end" font-size="10" fill="#667085">' + esc(fmt(val)) + "</text>");
+    }
+    var gw = pw / n, bw = Math.min(64.0, gw * 0.5);
+    series.forEach(function (s, idx) {
+      var cx = ml + gw * idx + gw / 2;
+      var h = ph * s[valueKey] / vmax;
+      var yy = mt + ph - h;
+      var col = s.highlight ? "#0d9488" : "#a5b4fc";
+      out.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + yy.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(h, 1).toFixed(1) + '" rx="4" fill="' + col + '"/>');
+      out.push('<text x="' + cx.toFixed(1) + '" y="' + (yy - 6).toFixed(1) + '" text-anchor="middle" font-size="11" font-weight="700" fill="#344054">' + esc(fmt(s[valueKey])) + "</text>");
+      out.push('<text x="' + cx.toFixed(1) + '" y="' + (height - mb + 20) + '" text-anchor="middle" font-size="11" fill="#475467">Day ' + esc(s.day) + "</text>");
+      if (s.date) out.push('<text x="' + cx.toFixed(1) + '" y="' + (height - mb + 34) + '" text-anchor="middle" font-size="9.5" fill="#98a2b3">' + esc(s.date) + "</text>");
+    });
+    out.push("</svg>");
+    return out.join("");
+  }
+
+  function svgSymmetryBars(pairs, baseDay, curDay) {
+    var keys = Object.keys(pairs);
+    if (!keys.length) return "";
+    var rowH = 40, ml = 126, mr = 60, mt = 16, mb = 30, width = 600;
+    var height = mt + mb + rowH * keys.length;
+    var pw = width - ml - mr;
+    var out = ['<svg viewBox="0 0 ' + width + " " + height + '" width="100%" role="img" ' +
+      'aria-label="좌우 대칭 비율" xmlns="http://www.w3.org/2000/svg">'];
+    [0, 0.5, 1.0].forEach(function (g) {
+      var x = ml + pw * g;
+      out.push('<line x1="' + x.toFixed(1) + '" y1="' + (mt - 4) + '" x2="' + x.toFixed(1) + '" y2="' + (height - mb) + '" stroke="#e4e7ec" stroke-width="1"/>');
+      out.push('<text x="' + x.toFixed(1) + '" y="' + (height - mb + 16) + '" text-anchor="middle" font-size="10.5" fill="#667085">' + g.toFixed(1) + "</text>");
+    });
+    keys.forEach(function (pair, i) {
+      var s = pairs[pair], y = mt + i * rowH;
+      out.push('<text x="' + (ml - 10) + '" y="' + (y + 23) + '" text-anchor="end" font-size="12" fill="#344054">' + esc(pair) + "</text>");
+      [["Day " + baseDay, s.baseline, "#a5b4fc"], ["Day " + curDay, s.current, "#0d9488"]].forEach(function (row, j) {
+        var val = row[1];
+        var bw = pw * Math.max(0.0, Math.min(1.0, val));
+        var yy = y + 4 + j * 14;
+        out.push('<rect x="' + ml + '" y="' + yy + '" width="' + Math.max(bw, 1).toFixed(1) + '" height="11" rx="3" fill="' + row[2] + '"/>');
+        out.push('<text x="' + (ml + Math.max(bw, 1) + 6).toFixed(1) + '" y="' + (yy + 10) + '" font-size="10" font-weight="700" fill="#344054">' + val.toFixed(3) + "</text>");
+      });
+      out.push('<text x="' + (width - mr + 4) + '" y="' + (y + 24) + '" font-size="11.5" font-weight="700" fill="' + (s.delta >= 0 ? "#067647" : "#b54708") + '">' +
+        (s.delta >= 0 ? "+" : "") + s.delta.toFixed(3) + "</text>");
+    });
+    out.push("</svg>");
+    return out.join("");
+  }
+
+  function romTable(p, cmp) {
+    var html = "<div class='table-wrap'><table><thead><tr><th>관절</th>";
+    p.days.forEach(function (d) {
+      html += "<th class='amount'>Day " + esc(d.day) + " · " + esc(d.date) + "</th>";
+    });
+    html += "<th class='amount'>각도 변화<br>(Day " + esc(cmp.baseline.day) + "→" + esc(cmp.current.day) + ")</th>" +
+      "<th class='amount'>ROM 변화<br>(Day " + esc(cmp.baseline.day) + "→" + esc(cmp.current.day) + ")</th></tr></thead><tbody>";
+    p.angles.forEach(function (name) {
+      html += "<tr><td class='nowrap'><strong>" + esc(name) + "</strong></td>";
+      p.days.forEach(function (d) {
+        var a = d.angles[name];
+        html += "<td class='amount'>" + a.mean.toFixed(1) + "°<br><span style='color:#667085;font-size:11px'>ROM " + a.rom.toFixed(1) + "°</span></td>";
+      });
+      var ca = cmp.angles[name];
+      html += "<td class='amount " + (ca.delta_mean >= 0 ? "pos" : "neg") + "'>" + (ca.delta_mean >= 0 ? "+" : "") + ca.delta_mean.toFixed(1) + "°</td>" +
+        "<td class='amount " + (ca.delta_rom <= 0 ? "pos" : "neg") + "'>" + (ca.delta_rom >= 0 ? "+" : "") + ca.delta_rom.toFixed(1) + "°</td></tr>";
+    });
+    html += "</tbody></table></div>";
+    return html;
+  }
+
+  // ---------- 렌더 ----------
+  function currentCmpIndices(p) {
+    var saved = state.cmp[p.pose];
+    var n = p.days.length;
+    if (saved && saved.bi < n && saved.ci < n && saved.bi !== saved.ci) return saved;
+    return {bi: 0, ci: n - 1};
+  }
+
+  function renderPose(key) {
+    var p = poseData(key);
+    if (!p) return;
+    var panel = document.querySelector('.pose-panel[data-pose="' + key + '"]');
+    if (!panel) return;
+    var idx = currentCmpIndices(p);
+    var cmp = compare(p, idx.bi, idx.ci);
+    state.cmp[key] = idx;
+
+    var chips = "";
+    for (var bi = 0; bi < p.days.length; bi++) {
+      for (var ci = 0; ci < p.days.length; ci++) {
+        if (bi === ci) continue;
+        var active = (bi === idx.bi && ci === idx.ci) ? " active" : "";
+        chips += '<button type="button" class="cmp-chip' + active + '" data-bi="' + bi + '" data-ci="' + ci + '">Day ' +
+          p.days[bi].day + " → Day " + p.days[ci].day + "</button>";
+      }
+    }
+    panel.querySelector('[data-role="chips"]').innerHTML = chips;
+    panel.querySelector('[data-role="subtitle"]').textContent =
+      "Day " + cmp.baseline.day + " (" + cmp.baseline.date + ") → Day " + cmp.current.day + " (" + cmp.current.date + ") · 변화량(Δ)만 표시 · 좋고 나쁨 없이 어제의 나와의 차이만 봅니다";
+
+    var angleItems = p.angles.map(function (name) { return [name, cmp.angles[name].delta_mean]; });
+    panel.querySelector('[data-role="delta"]').innerHTML = svgDeltaBars(angleItems);
+
+    var swaySeries = p.days.map(function (d, i) {
+      return {day: d.day, date: d.date, sway_rms: d.sway, highlight: (i === idx.ci || i === idx.bi)};
+    });
+    panel.querySelector('[data-role="sway"]').innerHTML =
+      svgTriBars(swaySeries, "sway_rms", function (v) { return v.toFixed(4); });
+    panel.querySelector('[data-role="sway-note"]').textContent =
+      "흔들림(sway RMS) · " + (cmp.sway ? cmp.sway.landmark : "—") + " · " +
+      (cmp.sway ? ("Day " + cmp.baseline.day + " " + cmp.sway.baseline.toFixed(4) + " → Day " + cmp.current.day + " " + cmp.sway.current.toFixed(4) + " (" + (cmp.sway.change_pct >= 0 ? "+" : "") + cmp.sway.change_pct.toFixed(1) + "%)") : "측정 안 함");
+
+    panel.querySelector('[data-role="sym"]').innerHTML = svgSymmetryBars(cmp.symmetry, cmp.baseline.day, cmp.current.day);
+    panel.querySelector('[data-role="romtable"]').innerHTML = romTable(p, cmp);
+  }
+
+  function showPose(key) {
+    state.pose = key;
+    Array.prototype.forEach.call(document.querySelectorAll(".pose-panel"), function (el) {
+      el.style.display = el.getAttribute("data-pose") === key ? "" : "none";
+    });
+    Array.prototype.forEach.call(document.querySelectorAll("#poseTabs .pose-tab"), function (b) {
+      b.classList.toggle("active", b.getAttribute("data-pose") === key);
+    });
+    renderPose(key);
+  }
+
+  function downloadReport(key) {
+    var p = poseData(key);
+    if (!p) return;
+    var idx = currentCmpIndices(p);
+    var cmp = compare(p, idx.bi, idx.ci);
+    var payload = {
+      generated_by: "saksin-motion-diff v0.3", generated_at: new Date().toISOString(),
+      pose: cmp.pose, name_ko: cmp.name_ko, name_en: cmp.name_en,
+      baseline: cmp.baseline, current: cmp.current, day_span: cmp.day_span,
+      angles: cmp.angles, symmetry: cmp.symmetry, sway: cmp.sway,
+      note: "Deltas against your own earlier session only. No scores, grades or targets. Synthetic sample data.",
+      frames_per_session: DATA.frames_per_session, fps: DATA.fps, coordinate_space: DATA.coordinate_space
+    };
+    var blob = new Blob([JSON.stringify(payload, null, 2) + "\n"], {type: "application/json;charset=utf-8"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "saksin_report_" + cmp.pose + "_day" + cmp.baseline.day + "-day" + cmp.current.day + ".json";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  // ---------- 이벤트 ----------
+  $("poseTabs").addEventListener("click", function (ev) {
+    var btn = ev.target.closest ? ev.target.closest("button.pose-tab") : null;
+    if (!btn) return;
+    showPose(btn.getAttribute("data-pose"));
+  });
+
+  Array.prototype.forEach.call(document.querySelectorAll(".pose-panel"), function (panel) {
+    var key = panel.getAttribute("data-pose");
+    panel.addEventListener("click", function (ev) {
+      var chip = ev.target.closest ? ev.target.closest("button.cmp-chip") : null;
+      if (chip) {
+        state.cmp[key] = {bi: parseInt(chip.getAttribute("data-bi"), 10), ci: parseInt(chip.getAttribute("data-ci"), 10)};
+        renderPose(key);
+        return;
+      }
+      var dl = ev.target.closest ? ev.target.closest("button.report-dl") : null;
+      if (dl) downloadReport(key);
+    });
+  });
+
+  if (state.pose) showPose(state.pose);
+})();
+"""
+
+
+
+def _pose_payload(reports: list[dict]) -> dict:
+    """Embed per-session summary stats so the browser can recompute any pair comparison."""
+    poses = []
+    for r in reports:
+        spec = POSE_SPECS.get(r["pose"], {})
+        angle_names = list(r["angle_drifts"].keys())
+        pair_names = list(r["symmetry_series"].keys())
+        days = []
+        for i, s in enumerate(r["sessions"]):
+            day = s.get("day")
+            date_s = s.get("date", "")
+            angles = {}
+            for name in angle_names:
+                drift = r["angle_drifts"][name][i]
+                angles[name] = {"mean": drift["mean_deg"], "rom": drift["rom_deg"]}
+            sym = {}
+            for pair in pair_names:
+                sym[pair] = r["symmetry_series"][pair][i]["ratio"]
+            sway_val = r["sway_series"][i]["sway_rms"] if i < len(r["sway_series"]) else 0.0
+            days.append({
+                "day": day, "date": date_s, "session_id": s.get("session_id", ""),
+                "angles": angles, "sway": sway_val, "symmetry": sym,
+            })
+        poses.append({
+            "pose": r["pose"], "name_ko": r["name_ko"], "name_en": r["name_en"],
+            "primary_angle": r["primary_angle"], "sway_landmark": spec.get("sway_landmark", ""),
+            "angles": angle_names, "pairs": pair_names, "days": days,
+        })
+    return {"poses": poses}
 
 
 def render_html(meta: dict, reports: list[dict]) -> str:
@@ -311,6 +636,13 @@ def render_html(meta: dict, reports: list[dict]) -> str:
       <div class="card"><p class="label">주요 관절 각도 변화</p><p class="value">{avg_primary:+.1f}°</p><p class="sub">포즈별 대표 관절 평균</p></div>
     </section>"""
 
+    tabs = []
+    for i, r in enumerate(reports):
+        tabs.append(
+            f'<button type="button" class="pose-tab{" active" if i == 0 else ""}" data-pose="{esc(r["pose"])}">'
+            f'{esc(r["name_ko"])}<span class="en">{esc(r["name_en"])}</span></button>'
+        )
+
     pose_sections = []
     for r in reports:
         c = r["cmp_latest"]
@@ -318,8 +650,12 @@ def render_html(meta: dict, reports: list[dict]) -> str:
         delta_svg = svg_delta_bars(angle_items)
         sym_svg = svg_symmetry_bars(c["symmetry"])
         sway_svg = svg_tri_bars([], r["sway_series"], "sway_rms", fmt="{:.4f}")
+        sway_note = "흔들림(sway RMS) · " + (c["sway"].get("landmark", "") if c["sway"] else "—")
+        if c["sway"]:
+            sw = c["sway"]
+            sway_note += (f" · Day {r['baseline'].get('day')} {sw['baseline']:.4f} → "
+                          f"Day {r['latest'].get('day')} {sw['current']:.4f} ({sw['change_pct']:+.1f}%)")
 
-        # ROM by session per angle (Day 1 / Day 7 / Day 30)
         rom_rows = []
         for name, a in c["angles"].items():
             drifts = r["angle_drifts"][name]
@@ -335,7 +671,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
                 f"<td class='amount {rom_cls}'>{a['delta_rom']:+.1f}°</td></tr>"
             )
         day_headers = "".join(
-            f"<th class='amount'>Day {esc(d['day'])} · {esc(d.get('date',''))}</th>"
+            f"<th class='amount'>Day {esc(d['day'])} · {esc(d.get('date', ''))}</th>"
             for d in r["angle_drifts"][r["primary_angle"]]
         )
         rom_table = (
@@ -344,35 +680,60 @@ def render_html(meta: dict, reports: list[dict]) -> str:
             "</tr></thead><tbody>" + "".join(rom_rows) + "</tbody></table></div>"
         )
 
+        chips = []
+        ss = r["sessions"]
+        for bi in range(len(ss)):
+            for ci in range(len(ss)):
+                if bi == ci:
+                    continue
+                active = " active" if (bi == 0 and ci == len(ss) - 1) else ""
+                chips.append(
+                    f'<button type="button" class="cmp-chip{active}" data-bi="{bi}" data-ci="{ci}">'
+                    f'Day {esc(ss[bi].get("day"))} → Day {esc(ss[ci].get("day"))}</button>'
+                )
+
         pose_sections.append(f"""
-    <section class="panel">
-      <h2>{esc(r['name_ko'])} <span style="font-size:12px;color:#667085;font-weight:500">{esc(r['name_en'])}</span></h2>
-      <p class="sub">Day {c['baseline']['day']} ({esc(c['baseline']['date'])}) → Day {c['current']['day']} ({esc(c['current']['date'])}) · 변화량(Δ)만 표시</p>
+    <section class="panel pose-panel" data-pose="{esc(r['pose'])}">
+      <div class="panel-head">
+        <div>
+          <h2>{esc(r['name_ko'])} <span style="font-size:12px;color:#667085;font-weight:500">{esc(r['name_en'])}</span></h2>
+          <p class="sub" data-role="subtitle">Day {c['baseline']['day']} ({esc(c['baseline']['date'])}) → Day {c['current']['day']} ({esc(c['current']['date'])}) · 변화량(Δ)만 표시</p>
+        </div>
+        <button type="button" class="btn report-dl">JSON 리포트 내려받기</button>
+      </div>
+      <div class="cmp-row"><span class="tb-label">비교 구간</span><span data-role="chips" class="cmp-chips">{''.join(chips)}</span></div>
       <div class="grid2">
         <div>
-          <div class="chart-title">관절 각도 변화 (Δ°, Day 1 → 최근)</div>
+          <div class="chart-title">관절 각도 변화 (Δ°, 기준 대비)</div>
           <p class="chart-sub">0 기준 오른쪽 = 각도 증가, 왼쪽 = 감소. 좋고 나쁨이 아니라 어제의 나와의 차이입니다.</p>
-          {delta_svg}
+          <div data-role="delta">{delta_svg}</div>
         </div>
         <div>
           <div class="chart-title">흔들림 (sway RMS, 낮을수록 고요함)</div>
-          <p class="chart-sub">연속 프레임 간 위치 변화의 제곱평균 제곱근 · {esc(c['sway'].get('landmark',''))}</p>
-          {sway_svg}
+          <p class="chart-sub" data-role="sway-note">{esc(sway_note)}</p>
+          <div data-role="sway">{sway_svg}</div>
         </div>
       </div>
       <div class="grid2" style="margin-top:8px">
         <div>
           <div class="chart-title">좌우 대칭 비율 (1.000 = 완전 대칭)</div>
           <p class="chart-sub">min(좌, 우) / max(좌, 우) — 평균 관절 각도 기준</p>
-          {sym_svg}
+          <div data-role="sym">{sym_svg}</div>
         </div>
         <div>
           <div class="chart-title">세션별 각도 · 가동범위(ROM)</div>
           <p class="chart-sub">평균 각도(°), 아래 작은 글씨는 프레임 내 ROM(°)</p>
-          {rom_table}
+          <div data-role="romtable">{rom_table}</div>
         </div>
       </div>
     </section>""")
+
+    payload_obj = _pose_payload(reports)
+    payload_obj.update({
+        "fps": meta.get("fps"), "frames_per_session": meta.get("frames_per_session"),
+        "coordinate_space": meta.get("coordinate_space"),
+    })
+    payload = json.dumps(payload_obj, ensure_ascii=False).replace("</", "<\\/")
 
     return f"""<!doctype html>
 <html lang="ko">
@@ -385,13 +746,17 @@ def render_html(meta: dict, reports: list[dict]) -> str:
 <body>
 <header class="top">
   <div class="wrap">
-    <p class="eyebrow">sākṣin · motion diff — witness your own change</p>
+    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.3</p>
     <h1>오늘의 나를 어제의 나와 비교하기 <span class="tag">합성 샘플</span></h1>
     <p class="lead">점수·등급·이상적인 각도는 없습니다. Day 1 · Day 7 · Day 30 세션을 나란히 놓고 흔들림, 좌우 대칭, 가동범위(ROM)의 변화만 기록합니다. 영상은 저장되지 않습니다.</p>
   </div>
 </header>
 <main class="wrap">
   <blockquote class="philosophy"><strong>sākṣin (साक्षिन्) — “목격자”.</strong> 판단하지 않고 지켜봅니다. 오늘의 몸을 어제의 몸과 견주어 보되, 누구의 ‘정답 자세’와도 견주지 않습니다.</blockquote>
+  <section class="panel">
+    <div class="panel-head"><div><h2 style="margin:0">포즈 선택 · 비교 구간</h2><p class="sub" style="margin:4px 0 0">포즈를 고르고, 어느 두 세션을 견줄지 선택하세요. 모든 차트가 즉시 다시 그려집니다.</p></div></div>
+    <div id="poseTabs" class="pose-tabs">{''.join(tabs)}</div>
+  </section>
 {cards}
 {''.join(pose_sections)}
   <section class="panel">
@@ -401,7 +766,8 @@ def render_html(meta: dict, reports: list[dict]) -> str:
       <li><strong>흔들림(sway RMS)</strong> — 연속 프레임 간 해당 랜드마크 위치 변화의 제곱평균 제곱근(정규화 좌표 단위). 낮을수록 프레임 간 움직임이 적음.</li>
       <li><strong>좌우 대칭 비율</strong> — 같은 종류의 좌·우 관절 각도의 평균값으로 <code>min(좌, 우) / max(좌, 우)</code>. 1.000에 가까울수록 좌우가 비슷함.</li>
       <li><strong>ROM (Range of Motion)</strong> — 한 세션 안에서 관절 각도의 최댓값 − 최솟값. 세션 간 차이는 <em>ROM 변화</em>로 표시.</li>
-      <li><strong>기준(baseline)</strong> — 가장 이른 날의 세션(Day 1). 모든 변화량은 이 세션과의 차이입니다.</li>
+      <li><strong>기준(baseline)</strong> — 비교 구간의 첫 세션. 모든 변화량은 이 세션과의 차이입니다.</li>
+      <li><strong>JSON 리포트</strong> — 선택한 포즈·비교 구간의 델타를 JSON 파일로 내려받아 직접 보관하거나 다른 도구에 연결할 수 있습니다.</li>
     </ul>
     <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다.</p>
   </section>
@@ -409,6 +775,8 @@ def render_html(meta: dict, reports: list[dict]) -> str:
     <p>이 리포트는 <code>scripts/demo_diff.py</code> 가 <code>data/sample_sessions.json</code> 으로부터 자동 생성했습니다(표준 라이브러리만 사용, 외부 요청 없음). 합성 샘플 데이터이며 실존 인물의 영상·세션 정보가 아닙니다.</p>
   </footer>
 </main>
+<script id="saksinData" type="application/json">{payload}</script>
+<script>{SK_JS}</script>
 </body>
 </html>
 """
