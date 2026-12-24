@@ -5,7 +5,7 @@
 [![Demo](https://img.shields.io/badge/demo-GitHub%20Pages-0d9488)](https://leeyoungjin-git.github.io/saksin-motion-diff/)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab)](https://www.python.org/)
 ![Dependencies](https://img.shields.io/badge/dependencies-none-12b76a)
-![Tests](https://img.shields.io/badge/tests-unittest%2028%20passing-12b76a)
+![Tests](https://img.shields.io/badge/tests-unittest%2034%20passing-12b76a)
 ![Video stored](https://img.shields.io/badge/video%20stored-zero-2f5df5)
 
 **라이브 데모** → <https://leeyoungjin-git.github.io/saksin-motion-diff/>
@@ -160,7 +160,7 @@ python3 -m unittest discover -s tests -v
 ```
 
 ```text
-Ran 27 tests in 0.008s
+Ran 34 tests in 0.096s
 
 OK
 ```
@@ -230,6 +230,7 @@ saksin-motion-diff/
 
 ## 주의 / 라이선스
 
+- MIT License — [LICENSE](LICENSE)
 - 이 도구는 관찰·기록 보조 도구이며 의학적 진단·치료가 아닙니다. 통증·부상 시 전문가와 상담하세요.
 - 샘플 데이터는 전부 합성이며 실존 인물의 영상·세션 정보를 포함하지 않습니다.
 - 표준 라이브러리만 사용하며 상업적 활용·수정·재배포에 제약이 없습니다.
