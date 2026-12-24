@@ -312,5 +312,45 @@ class TestHtmlReport(unittest.TestCase):
         self.assertLess(self.doc.index('id="baselineNote"'), self.doc.index('id="poseTabs"'))
 
 
+class TestV06SortThresholdAndPlayback(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "demo_diff", REPO_ROOT / "scripts" / "demo_diff.py")
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)  # type: ignore[union-attr]
+        cls.meta, cls.sessions = cls.mod.load_sessions(cls.mod.DEFAULT_INPUT)
+        cls.reports = cls.mod.build_pose_reports(cls.sessions)
+        cls.doc = cls.mod.render_html(cls.meta, cls.reports)
+
+    def test_sorted_angle_items(self):
+        items = [("b", 3.0), ("a", -12.0), ("c", 9.5)]
+        self.assertEqual(self.mod.sorted_angle_items(items, "default"), items)
+        self.assertEqual([n for n, _ in self.mod.sorted_angle_items(items, "abs")],
+                         ["a", "c", "b"])
+        tie = [("b", 5.0), ("a", -5.0)]
+        self.assertEqual([n for n, _ in self.mod.sorted_angle_items(tie, "abs")], ["a", "b"])
+
+    def test_filter_angle_items_threshold(self):
+        items = [("a", 1.0), ("b", -2.5), ("c", 3.5)]
+        self.assertEqual(self.mod.filter_angle_items(items, 0), items)
+        self.assertEqual([n for n, _ in self.mod.filter_angle_items(items, 3.0)], ["c"])
+        self.assertEqual(self.mod.filter_angle_items(items, 5.0), [])
+
+    def test_html_v06_sort_threshold_playback(self):
+        for needle in ('data-role="deltaSort"', 'data-role="deltaThreshold"',
+                       'data-sort="abs"', "큰 변화순", "기본순", "변화 임계값",
+                       "|Δ| ≥ 3°", "data-role=\"thresholdNote\"", 'id="playBtn"',
+                       'id="playStatus"', "togglePlay", "advancePair", "setInterval",
+                       "일시정지", "비교 구간 자동 재생", "dim-row", "empty-delta",
+                       "sortedAngleItems", "filterAngleItems", "v0.6"):
+            self.assertIn(needle, self.doc)
+        # 포즈 패널마다 1개 SSR 마크업 + JS 셀렉터 1개
+        self.assertEqual(self.doc.count('data-role="deltaSort"'), len(self.reports) + 1)
+        self.assertEqual(self.doc.count('data-role="deltaThreshold"'), len(self.reports) + 1)
+        self.assertLess(self.doc.index('id="poseTabs"'), self.doc.index('id="playBtn"'))
+
+
 if __name__ == "__main__":
     unittest.main()

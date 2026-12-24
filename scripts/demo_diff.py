@@ -15,6 +15,11 @@ v0.5 추가
     “어제의 나와 오늘의 나만 비교”하는지 한 줄로 요약
   · 변화량(Δ) 범례 칩 — 증가/감소, 기준 세션/비교 세션 색상 안내
 
+v0.6 추가
+  · 관절별 변화량 정렬 토글 — 기본순 / 큰 변화순(|Δ| 내림차순)
+  · 변화 임계값 필터 — |Δ| 이상인 관절만 차트에 표시(1°·3°·5° 선택)
+  · 비교 구간 자동 재생/일시정지 — 현재 포즈의 비교 쌍을 자동으로 순회
+
 Usage:
     python3 scripts/demo_diff.py
     python3 scripts/demo_diff.py --input data/sample_sessions.json --output docs/index.html
@@ -175,6 +180,20 @@ def print_report(reports: list[dict], input_path: Path) -> None:
 
 def esc(v) -> str:
     return html.escape(str(v), quote=True)
+
+
+def sorted_angle_items(items: list[tuple[str, float]], mode: str = "default") -> list[tuple[str, float]]:
+    """관절 각도 변화 목록 정렬 — JS renderPose() 의 정렬과 같은 규칙 (v0.6)."""
+    if mode == "abs":
+        return sorted(items, key=lambda it: (-abs(it[1]), it[0]))
+    return list(items)
+
+
+def filter_angle_items(items: list[tuple[str, float]], threshold: float = 0.0) -> list[tuple[str, float]]:
+    """임계값(°) 미만의 작은 변화 숨기기 — JS renderPose() 와 같은 규칙 (v0.6)."""
+    if threshold <= 0:
+        return list(items)
+    return [it for it in items if abs(it[1]) >= threshold]
 
 
 def _nice_ceiling(v: float) -> float:
@@ -350,6 +369,16 @@ code{background:#f2f4f7;border-radius:4px;padding:1px 5px;font-size:12px}
 .dl-chip.neg i{background:#f79009}
 .dl-chip.base i{background:#a5b4fc}
 .dl-chip.cur i{background:#0d9488}
+.sort-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:2px 0 6px}
+.sort-btn{border:1px solid #d0d5dd;background:#fff;color:#344054;border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:700;cursor:pointer;font-family:inherit}
+.sort-btn:hover{border-color:#0d9488;color:#0d9488}
+.sort-btn.active{background:#0d9488;border-color:#0d9488;color:#fff}
+.threshold-select{padding:4px 8px;border:1px solid #d0d5dd;border-radius:8px;font-size:11.5px;background:#fff;color:#101828;font-family:inherit}
+.threshold-note{font-size:11.5px;color:#667085}
+.play-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:10px}
+.play-status{font-size:12px;color:#0f766e}
+.dim-row td{opacity:.45}
+.empty-delta{padding:14px 10px;border:1px dashed #d0d5dd;border-radius:10px;color:#667085;font-size:12.5px;text-align:center}
 .related-demos{margin:4px 0 0;padding:14px 16px;border:1px solid #e4e7ec;border-radius:14px;background:#fff}
 .related-demos .rd-title{margin:0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#667085}
 .related-demos .rd-sub{margin:4px 0 10px;font-size:12px;color:#667085}
@@ -366,7 +395,7 @@ SK_JS = r"""
 (function () {
   "use strict";
   var DATA = JSON.parse(document.getElementById("saksinData").textContent);
-  var state = { pose: DATA.poses.length ? DATA.poses[0].pose : null, cmp: {} };
+  var state = { pose: DATA.poses.length ? DATA.poses[0].pose : null, cmp: {}, sort: {}, threshold: {}, playing: false };
   var $ = function (id) { return document.getElementById(id); };
 
   function esc(v) {
@@ -511,7 +540,8 @@ SK_JS = r"""
     return out.join("");
   }
 
-  function romTable(p, cmp) {
+  function romTable(p, cmp, threshold) {
+    threshold = threshold || 0;
     var html = "<div class='table-wrap'><table><thead><tr><th>관절</th>";
     p.days.forEach(function (d) {
       html += "<th class='amount'>Day " + esc(d.day) + " · " + esc(d.date) + "</th>";
@@ -519,17 +549,31 @@ SK_JS = r"""
     html += "<th class='amount'>각도 변화<br>(Day " + esc(cmp.baseline.day) + "→" + esc(cmp.current.day) + ")</th>" +
       "<th class='amount'>ROM 변화<br>(Day " + esc(cmp.baseline.day) + "→" + esc(cmp.current.day) + ")</th></tr></thead><tbody>";
     p.angles.forEach(function (name) {
-      html += "<tr><td class='nowrap'><strong>" + esc(name) + "</strong></td>";
+      var ca = cmp.angles[name];
+      var dim = (threshold > 0 && Math.abs(ca.delta_mean) < threshold) ? " class='dim-row'" : "";
+      html += "<tr" + dim + "><td class='nowrap'><strong>" + esc(name) + "</strong></td>";
       p.days.forEach(function (d) {
         var a = d.angles[name];
         html += "<td class='amount'>" + a.mean.toFixed(1) + "°<br><span style='color:#667085;font-size:11px'>ROM " + a.rom.toFixed(1) + "°</span></td>";
       });
-      var ca = cmp.angles[name];
       html += "<td class='amount " + (ca.delta_mean >= 0 ? "pos" : "neg") + "'>" + (ca.delta_mean >= 0 ? "+" : "") + ca.delta_mean.toFixed(1) + "°</td>" +
         "<td class='amount " + (ca.delta_rom <= 0 ? "pos" : "neg") + "'>" + (ca.delta_rom >= 0 ? "+" : "") + ca.delta_rom.toFixed(1) + "°</td></tr>";
     });
     html += "</tbody></table></div>";
     return html;
+  }
+
+  // ---------- v0.6 정렬 토글 · 임계값 필터 ----------
+  function sortedAngleItems(items, mode) {
+    var out = items.slice();
+    if (mode === "abs") {
+      out.sort(function (a, b) { return (Math.abs(b[1]) - Math.abs(a[1])) || (a[0] < b[0] ? -1 : (a[0] > b[0] ? 1 : 0)); });
+    }
+    return out;
+  }
+  function filterAngleItems(items, threshold) {
+    if (!threshold || threshold <= 0) return items.slice();
+    return items.filter(function (it) { return Math.abs(it[1]) >= threshold; });
   }
 
   // ---------- 렌더 ----------
@@ -562,8 +606,32 @@ SK_JS = r"""
     panel.querySelector('[data-role="subtitle"]').textContent =
       "Day " + cmp.baseline.day + " (" + cmp.baseline.date + ") → Day " + cmp.current.day + " (" + cmp.current.date + ") · 변화량(Δ)만 표시 · 좋고 나쁨 없이 어제의 나와의 차이만 봅니다";
 
-    var angleItems = p.angles.map(function (name) { return [name, cmp.angles[name].delta_mean]; });
-    panel.querySelector('[data-role="delta"]').innerHTML = svgDeltaBars(angleItems);
+    var sortMode = state.sort[key] || "default";
+    var threshold = state.threshold[key] || 0;
+    var allAngleItems = p.angles.map(function (name) { return [name, cmp.angles[name].delta_mean]; });
+    var angleItems = filterAngleItems(sortedAngleItems(allAngleItems, sortMode), threshold);
+    var deltaEl = panel.querySelector('[data-role="delta"]');
+    if (angleItems.length) {
+      deltaEl.innerHTML = svgDeltaBars(angleItems);
+    } else {
+      deltaEl.innerHTML = "<div class='empty-delta'>|Δ| ≥ " + threshold + "° 인 관절이 없습니다 — 임계값을 낮춰 보세요.</div>";
+    }
+    var sortWrap = panel.querySelector('[data-role="deltaSort"]');
+    if (sortWrap) {
+      Array.prototype.forEach.call(sortWrap.querySelectorAll("button.sort-btn"), function (b) {
+        var on = b.getAttribute("data-sort") === sortMode;
+        b.classList.toggle("active", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    }
+    var threshSel = panel.querySelector('[data-role="deltaThreshold"]');
+    if (threshSel) threshSel.value = String(threshold);
+    var threshNote = panel.querySelector('[data-role="thresholdNote"]');
+    if (threshNote) {
+      threshNote.textContent = threshold > 0
+        ? "변화 임계값 |Δ| ≥ " + threshold + "° — 그보다 작은 관절 변화는 차트에서 숨기고 표에서는 흐리게 표시합니다 (" + allAngleItems.length + "개 중 " + angleItems.length + "개)."
+        : "변화 임계값: 전체 표시 — 임계값을 올리면 작은 노이즈를 숨길 수 있습니다. 정렬: " + (sortMode === "abs" ? "큰 변화순" : "기본순");
+    }
 
     var swaySeries = p.days.map(function (d, i) {
       return {day: d.day, date: d.date, sway_rms: d.sway, highlight: (i === idx.ci || i === idx.bi)};
@@ -575,7 +643,7 @@ SK_JS = r"""
       (cmp.sway ? ("Day " + cmp.baseline.day + " " + cmp.sway.baseline.toFixed(4) + " → Day " + cmp.current.day + " " + cmp.sway.current.toFixed(4) + " (" + (cmp.sway.change_pct >= 0 ? "+" : "") + cmp.sway.change_pct.toFixed(1) + "%)") : "측정 안 함");
 
     panel.querySelector('[data-role="sym"]').innerHTML = svgSymmetryBars(cmp.symmetry, cmp.baseline.day, cmp.current.day);
-    panel.querySelector('[data-role="romtable"]').innerHTML = romTable(p, cmp);
+    panel.querySelector('[data-role="romtable"]').innerHTML = romTable(p, cmp, threshold);
   }
 
   function showPose(key) {
@@ -595,7 +663,7 @@ SK_JS = r"""
     var idx = currentCmpIndices(p);
     var cmp = compare(p, idx.bi, idx.ci);
     var payload = {
-      generated_by: "saksin-motion-diff v0.5", generated_at: new Date().toISOString(),
+      generated_by: "saksin-motion-diff v0.6", generated_at: new Date().toISOString(),
       pose: cmp.pose, name_ko: cmp.name_ko, name_en: cmp.name_en,
       baseline: cmp.baseline, current: cmp.current, day_span: cmp.day_span,
       angles: cmp.angles, symmetry: cmp.symmetry, sway: cmp.sway,
@@ -629,10 +697,65 @@ SK_JS = r"""
         renderPose(key);
         return;
       }
+      var sortBtn = ev.target.closest ? ev.target.closest("button.sort-btn") : null;
+      if (sortBtn) {
+        state.sort[key] = sortBtn.getAttribute("data-sort") || "default";
+        renderPose(key);
+        return;
+      }
       var dl = ev.target.closest ? ev.target.closest("button.report-dl") : null;
       if (dl) downloadReport(key);
     });
+    panel.addEventListener("change", function (ev) {
+      var tgt = ev.target;
+      if (tgt && tgt.getAttribute && tgt.getAttribute("data-role") === "deltaThreshold") {
+        var v = parseFloat(tgt.value);
+        state.threshold[key] = isFinite(v) && v > 0 ? v : 0;
+        renderPose(key);
+      }
+    });
   });
+
+  // ---------- v0.6 비교 구간 자동 재생 / 일시정지 ----------
+  var playTimer = null;
+  function allPairs(p) {
+    var pairsList = [], n = p.days.length;
+    for (var bi = 0; bi < n; bi++) for (var ci = 0; ci < n; ci++) if (bi !== ci) pairsList.push({bi: bi, ci: ci});
+    return pairsList;
+  }
+  function advancePair(key) {
+    var p = poseData(key);
+    if (!p) return;
+    var list = allPairs(p), idx = currentCmpIndices(p), pos = 0;
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].bi === idx.bi && list[i].ci === idx.ci) { pos = i; break; }
+    }
+    state.cmp[key] = list[(pos + 1) % list.length];
+    renderPose(key);
+  }
+  function stopPlay() {
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+    state.playing = false;
+    var btn = $("playBtn"), st = $("playStatus");
+    if (btn) {
+      btn.textContent = "▶ 비교 구간 자동 재생";
+      btn.setAttribute("aria-pressed", "false");
+    }
+    if (st) st.textContent = "일시정지 — 비교 구간을 직접 고를 수 있습니다.";
+  }
+  function togglePlay() {
+    var btn = $("playBtn"), st = $("playStatus");
+    if (state.playing) { stopPlay(); return; }
+    state.playing = true;
+    if (btn) {
+      btn.textContent = "⏸ 일시정지";
+      btn.setAttribute("aria-pressed", "true");
+    }
+    if (st) st.textContent = "재생 중 — 현재 포즈의 비교 구간을 1.5초마다 자동으로 바꿉니다.";
+    playTimer = setInterval(function () { advancePair(state.pose); }, 1500);
+  }
+  var playBtn = $("playBtn");
+  if (playBtn) playBtn.addEventListener("click", togglePlay);
 
   if (state.pose) showPose(state.pose);
 
@@ -786,6 +909,20 @@ def render_html(meta: dict, reports: list[dict]) -> str:
         <div>
           <div class="chart-title">관절 각도 변화 (Δ°, 기준 대비)</div>
           <p class="chart-sub">0 기준 오른쪽 = 각도 증가, 왼쪽 = 감소. 좋고 나쁨이 아니라 어제의 나와의 차이입니다.</p>
+          <div class="sort-row" data-role="deltaSort" role="group" aria-label="관절별 변화량 정렬">
+            <span class="tb-label">정렬</span>
+            <button type="button" class="sort-btn active" data-sort="default" aria-pressed="true">기본순</button>
+            <button type="button" class="sort-btn" data-sort="abs" aria-pressed="false">큰 변화순 ↓</button>
+            <label class="threshold-note">변화 임계값
+              <select class="threshold-select" data-role="deltaThreshold" aria-label="변화 임계값(도)">
+                <option value="0">전체</option>
+                <option value="1">|Δ| ≥ 1°</option>
+                <option value="3">|Δ| ≥ 3°</option>
+                <option value="5">|Δ| ≥ 5°</option>
+              </select>
+            </label>
+          </div>
+          <p class="chart-sub" data-role="thresholdNote">변화 임계값: 전체 표시 — 임계값을 올리면 작은 노이즈를 숨길 수 있습니다. 정렬: 기본순</p>
           <div data-role="delta">{delta_svg}</div>
         </div>
         <div>
@@ -826,7 +963,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
 <body>
 <header class="top">
   <div class="wrap">
-    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.5</p>
+    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.6</p>
     <h1>오늘의 나를 어제의 나와 비교하기 <span class="tag">합성 샘플</span></h1>
     <p class="lead">점수·등급·이상적인 각도는 없습니다. Day 1 · Day 7 · Day 30 세션을 나란히 놓고 흔들림, 좌우 대칭, 가동범위(ROM)의 변화만 기록합니다. 영상은 저장되지 않습니다.</p>
   </div>
@@ -847,6 +984,10 @@ def render_html(meta: dict, reports: list[dict]) -> str:
   <section class="panel">
     <div class="panel-head"><div><h2 style="margin:0">포즈 선택 · 비교 구간</h2><p class="sub" style="margin:4px 0 0">포즈를 고르고, 어느 두 세션을 견줄지 선택하세요. 모든 차트가 즉시 다시 그려집니다.</p></div></div>
     <div id="poseTabs" class="pose-tabs">{''.join(tabs)}</div>
+    <div class="play-row">
+      <button type="button" class="btn" id="playBtn" aria-pressed="false">▶ 비교 구간 자동 재생</button>
+      <span class="play-status" id="playStatus" role="status" aria-live="polite">재생을 누르면 현재 포즈의 비교 구간(Day→Day)을 자동으로 순회합니다.</span>
+    </div>
   </section>
 {cards}
 {''.join(pose_sections)}
@@ -860,7 +1001,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
       <li><strong>기준(baseline)</strong> — 비교 구간의 첫 세션. 모든 변화량은 이 세션과의 차이입니다.</li>
       <li><strong>JSON 리포트</strong> — 선택한 포즈·비교 구간의 델타를 JSON 파일로 내려받아 직접 보관하거나 다른 도구에 연결할 수 있습니다.</li>
     </ul>
-    <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다.</p>
+    <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다. <strong>큰 변화순</strong> 정렬과 <strong>변화 임계값</strong>으로 작은 변화를 숨기거나, <strong>비교 구간 자동 재생</strong>으로 여러 비교 쌍을 차례로 볼 수 있습니다.</p>
   </section>
   {related_demos_nav("saksin-motion-diff")}
   <footer>
