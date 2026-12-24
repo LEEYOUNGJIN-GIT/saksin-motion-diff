@@ -1,6 +1,8 @@
 """tests/test_metrics.py — saksin.metrics 단위 테스트 (표준 unittest)."""
 from __future__ import annotations
 
+import csv
+import io
 import json
 import math
 import sys
@@ -350,6 +352,81 @@ class TestV06SortThresholdAndPlayback(unittest.TestCase):
         self.assertEqual(self.doc.count('data-role="deltaSort"'), len(self.reports) + 1)
         self.assertEqual(self.doc.count('data-role="deltaThreshold"'), len(self.reports) + 1)
         self.assertLess(self.doc.index('id="poseTabs"'), self.doc.index('id="playBtn"'))
+
+
+class TestV07TopJointsCsvAndPlaybackControls(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "demo_diff", REPO_ROOT / "scripts" / "demo_diff.py")
+        cls.mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(cls.mod)  # type: ignore[union-attr]
+        cls.meta, cls.sessions = cls.mod.load_sessions(cls.mod.DEFAULT_INPUT)
+        cls.reports = cls.mod.build_pose_reports(cls.sessions)
+        cls.doc = cls.mod.render_html(cls.meta, cls.reports)
+
+    def test_top_changed_joints(self):
+        c = self.reports[0]["cmp_latest"]
+        top = self.mod.top_changed_joints(c["angles"], 3)
+        self.assertEqual([t["name"] for t in top], ["left_elbow", "right_elbow", "hip_line_left"])
+        self.assertEqual([t["rank"] for t in top], [1, 2, 3])
+        self.assertAlmostEqual(top[0]["delta"], 14.78, places=2)
+        # |Δ| 내림차순
+        ranked_abs = sorted((abs(a["delta_mean"]) for a in c["angles"].values()), reverse=True)
+        for i, t in enumerate(top):
+            self.assertAlmostEqual(abs(t["delta"]), ranked_abs[i], places=6)
+        # 동률은 이름 오름차순
+        tie = {"b": {"delta_mean": 5.0, "delta_rom": 0}, "a": {"delta_mean": -5.0, "delta_rom": 0}}
+        self.assertEqual([t["name"] for t in self.mod.top_changed_joints(tie, 2)], ["a", "b"])
+        self.assertEqual(self.mod.top_changed_joints({}, 3), [])
+        self.assertEqual(len(self.mod.top_changed_joints(c["angles"], 10)), len(c["angles"]))
+
+    def test_build_report_csv(self):
+        c = self.reports[0]["cmp_latest"]
+        text = self.mod.build_report_csv(c)
+        rows = list(csv.reader(io.StringIO(text)))
+        self.assertEqual(rows[0], self.mod.REPORT_CSV_COLUMNS)
+        self.assertEqual(rows[0], ["pose", "baseline_day", "current_day", "kind", "item",
+                                   "baseline", "current", "delta", "extra"])
+        kinds = [r[3] for r in rows[1:]]
+        self.assertEqual(kinds.count("angle"), len(c["angles"]))
+        self.assertEqual(kinds.count("symmetry"), len(c["symmetry"]))
+        self.assertEqual(kinds.count("sway"), 1)
+        self.assertEqual(len(rows) - 1, len(c["angles"]) + len(c["symmetry"]) + 1)
+        self.assertTrue(all(r[0] == "tadasana" and r[1] == "1" and r[2] == "30" for r in rows[1:]))
+        elbow = [r for r in rows[1:] if r[3] == "angle" and r[4] == "left_elbow"][0]
+        self.assertEqual(elbow[7], f"{c['angles']['left_elbow']['delta_mean']:.2f}")
+        self.assertTrue(elbow[8].startswith("delta_rom="))
+        sym = [r for r in rows[1:] if r[3] == "symmetry"][0]
+        self.assertEqual(sym[8], "")
+        sw = [r for r in rows[1:] if r[3] == "sway"][0]
+        self.assertEqual(sw[4], "LEFT_HIP")
+        self.assertTrue(sw[8].startswith("change_pct="))
+        self.assertTrue(text.endswith("\r\n"))
+
+    def test_html_v07_top_joints_csv_playback(self):
+        for needle in ("v0.7", 'data-role="topJoints"', "변화 큰 관절 Top 3", "tj-badge",
+                       "data-rank='1'", "tj-mark", "topChangedJoints", "topJointsHtml",
+                       "report-csv", "CSV 내려받기", "buildReportCsv", "downloadCsvReport",
+                       "top_changed_joints", "saksin-motion-diff v0.7", "다음 →", "← 이전",
+                       'id="playSpeed"', 'id="playFirstBtn"', 'id="playLastBtn"',
+                       'id="playPrevBtn"', 'id="playNextBtn"', "aria-keyshortcuts",
+                       "ArrowLeft", "ArrowRight", "stepPair", "jumpPair", "playIntervalMs",
+                       "restartPlayTimer", "빠르게 (1초)", "보통 (1.5초)", "느리게 (2.5초)",
+                       "아주 느리게 (4초)", "keydown", "isContentEditable", "⏮ 처음", "끝 ⏭"):
+            self.assertIn(needle, self.doc)
+        self.assertEqual(self.doc.count('data-role="topJoints"'), len(self.reports) + 1)
+        self.assertEqual(self.doc.count("report-csv"), len(self.reports) + 1)
+        self.assertIn("left_elbow <strong>+14.8°</strong>", self.doc)
+        self.assertIn("TOP1", self.doc)
+        # 재생 버튼과 속도·이동 버튼이 같은 play-row 안에 있고, 기본 속도는 1.5초
+        self.assertLess(self.doc.index('id="playBtn"'), self.doc.index('id="playSpeed"'))
+        self.assertLess(self.doc.index('id="playSpeed"'), self.doc.index('id="playFirstBtn"'))
+        self.assertIn('<option value="1500" selected>보통 (1.5초)</option>', self.doc)
+        # 속도 변경은 타이머를 다시 걸고, 일시정지도 유지된다
+        self.assertIn("restartPlayTimer();", self.doc)
+        self.assertIn("playIntervalMs()", self.doc)
 
 
 if __name__ == "__main__":

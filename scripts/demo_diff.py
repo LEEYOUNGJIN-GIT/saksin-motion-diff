@@ -20,6 +20,11 @@ v0.6 추가
   · 변화 임계값 필터 — |Δ| 이상인 관절만 차트에 표시(1°·3°·5° 선택)
   · 비교 구간 자동 재생/일시정지 — 현재 포즈의 비교 쌍을 자동으로 순회
 
+v0.7 추가
+  · 변화 큰 상위 관절 하이라이트 — |Δ| 큰 Top 3 배지 요약 줄 + ROM 표 TOP 표시
+  · 현재 비교 결과 CSV 내려받기 — JSON 리포트 옆에 CSV 버튼 (UTF-8 BOM)
+  · 자동 재생 속도 선택(1·1.5·2.5·4초) + 처음·끝 이동 버튼 + ←/→ 키보드 이동
+
 Usage:
     python3 scripts/demo_diff.py
     python3 scripts/demo_diff.py --input data/sample_sessions.json --output docs/index.html
@@ -27,7 +32,9 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import csv
 import html
+import io
 import json
 import sys
 from pathlib import Path
@@ -194,6 +201,39 @@ def filter_angle_items(items: list[tuple[str, float]], threshold: float = 0.0) -
     if threshold <= 0:
         return list(items)
     return [it for it in items if abs(it[1]) >= threshold]
+
+
+def top_changed_joints(angles: dict, n: int = 3) -> list[dict]:
+    """v0.7: |Δ 각도| 가 큰 상위 n개 관절 — JS topChangedJoints() 와 같은 규칙."""
+    ranked = sorted(angles.items(), key=lambda kv: (-abs(kv[1]["delta_mean"]), kv[0]))
+    return [{"name": name, "delta": a["delta_mean"], "delta_rom": a["delta_rom"], "rank": i + 1}
+            for i, (name, a) in enumerate(ranked[:n])]
+
+
+REPORT_CSV_COLUMNS = ["pose", "baseline_day", "current_day", "kind", "item", "baseline", "current", "delta", "extra"]
+
+
+def build_report_csv(cmp: dict) -> str:
+    """v0.7: 현재 비교 결과를 CSV 문자열로 — JS buildReportCsv() 와 같은 열/행 규칙."""
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\r\n")
+    w.writerow(REPORT_CSV_COLUMNS)
+    pose = cmp.get("pose", "")
+    bday = cmp["baseline"]["day"]
+    cday = cmp["current"]["day"]
+    for name, a in cmp["angles"].items():
+        w.writerow([pose, bday, cday, "angle", name,
+                    f"{a['baseline_mean']:.2f}", f"{a['current_mean']:.2f}", f"{a['delta_mean']:.2f}",
+                    f"delta_rom={a['delta_rom']:.2f}"])
+    for pair, s in cmp["symmetry"].items():
+        w.writerow([pose, bday, cday, "symmetry", pair,
+                    f"{s['baseline']:.4f}", f"{s['current']:.4f}", f"{s['delta']:.4f}", ""])
+    if cmp.get("sway"):
+        sw = cmp["sway"]
+        w.writerow([pose, bday, cday, "sway", sw.get("landmark", ""),
+                    f"{sw['baseline']:.5f}", f"{sw['current']:.5f}", f"{sw['delta']:.5f}",
+                    f"change_pct={sw['change_pct']:.2f}"])
+    return buf.getvalue()
 
 
 def _nice_ceiling(v: float) -> float:
@@ -379,6 +419,14 @@ code{background:#f2f4f7;border-radius:4px;padding:1px 5px;font-size:12px}
 .play-status{font-size:12px;color:#0f766e}
 .dim-row td{opacity:.45}
 .empty-delta{padding:14px 10px;border:1px dashed #d0d5dd;border-radius:10px;color:#667085;font-size:12.5px;text-align:center}
+.dl-group{display:flex;gap:6px;flex-wrap:wrap}
+.btn.ghost{background:#fff;color:#0d9488;border-color:#0d9488}
+.top-joints{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 2px}
+.tj-label{font-size:11.5px;font-weight:700;color:#475467}
+.tj-badge{display:inline-flex;align-items:center;gap:5px;border:1px solid #99f6e4;background:#f0fdfa;border-radius:999px;padding:2px 10px;font-size:11.5px;font-weight:600;color:#134e4a}
+.tj-rank{background:#0d9488;color:#fff;border-radius:999px;padding:0 6px;font-size:10px;font-weight:700}
+.tj-mark{display:inline-block;margin-left:4px;padding:0 5px;border-radius:999px;background:#ccfbf1;color:#0f766e;font-size:9.5px;font-weight:700;vertical-align:middle}
+.play-speed{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:700;color:#475467}
 .related-demos{margin:4px 0 0;padding:14px 16px;border:1px solid #e4e7ec;border-radius:14px;background:#fff}
 .related-demos .rd-title{margin:0;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#667085}
 .related-demos .rd-sub{margin:4px 0 10px;font-size:12px;color:#667085}
@@ -540,8 +588,10 @@ SK_JS = r"""
     return out.join("");
   }
 
-  function romTable(p, cmp, threshold) {
+  function romTable(p, cmp, threshold, top) {
     threshold = threshold || 0;
+    var rankOf = {};
+    (top || []).forEach(function (t) { rankOf[t.name] = t.rank; });
     var html = "<div class='table-wrap'><table><thead><tr><th>관절</th>";
     p.days.forEach(function (d) {
       html += "<th class='amount'>Day " + esc(d.day) + " · " + esc(d.date) + "</th>";
@@ -551,7 +601,8 @@ SK_JS = r"""
     p.angles.forEach(function (name) {
       var ca = cmp.angles[name];
       var dim = (threshold > 0 && Math.abs(ca.delta_mean) < threshold) ? " class='dim-row'" : "";
-      html += "<tr" + dim + "><td class='nowrap'><strong>" + esc(name) + "</strong></td>";
+      html += "<tr" + dim + "><td class='nowrap'><strong>" + esc(name) + "</strong>" +
+        (rankOf[name] ? " <span class='tj-mark' title='변화 큰 관절 Top " + rankOf[name] + "'>TOP" + rankOf[name] + "</span>" : "") + "</td>";
       p.days.forEach(function (d) {
         var a = d.angles[name];
         html += "<td class='amount'>" + a.mean.toFixed(1) + "°<br><span style='color:#667085;font-size:11px'>ROM " + a.rom.toFixed(1) + "°</span></td>";
@@ -574,6 +625,66 @@ SK_JS = r"""
   function filterAngleItems(items, threshold) {
     if (!threshold || threshold <= 0) return items.slice();
     return items.filter(function (it) { return Math.abs(it[1]) >= threshold; });
+  }
+
+  // ---------- v0.7 변화 큰 상위 관절 · CSV 내려받기 ----------
+  function topChangedJoints(angles, n) {
+    n = n || 3;
+    var names = Object.keys(angles);
+    names.sort(function (a, b) {
+      var d = Math.abs(angles[b].delta_mean) - Math.abs(angles[a].delta_mean);
+      return d || (a < b ? -1 : (a > b ? 1 : 0));
+    });
+    return names.slice(0, n).map(function (name, i) {
+      return {name: name, delta: angles[name].delta_mean, delta_rom: angles[name].delta_rom, rank: i + 1};
+    });
+  }
+  function topJointsHtml(top) {
+    if (!top || !top.length) return "";
+    return "<span class='tj-label'>변화 큰 관절 Top " + top.length + "</span> " + top.map(function (t) {
+      return "<span class='tj-badge' data-rank='" + t.rank + "'><span class='tj-rank'>TOP" + t.rank + "</span>" + esc(t.name) +
+        " <strong>" + (t.delta >= 0 ? "+" : "") + t.delta.toFixed(1) + "°</strong></span>";
+    }).join(" ");
+  }
+  function csvCell(v) {
+    var s = String(v === null || v === undefined ? "" : v);
+    return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  }
+  function buildReportCsv(cmp) {
+    var cols = ["pose", "baseline_day", "current_day", "kind", "item", "baseline", "current", "delta", "extra"];
+    var lines = [cols.join(",")];
+    function row(arr) { lines.push(arr.map(csvCell).join(",")); }
+    var bday = cmp.baseline.day, cday = cmp.current.day;
+    Object.keys(cmp.angles).forEach(function (name) {
+      var a = cmp.angles[name];
+      row([cmp.pose, bday, cday, "angle", name, a.baseline_mean.toFixed(2), a.current_mean.toFixed(2),
+        a.delta_mean.toFixed(2), "delta_rom=" + a.delta_rom.toFixed(2)]);
+    });
+    Object.keys(cmp.symmetry).forEach(function (pair) {
+      var s = cmp.symmetry[pair];
+      row([cmp.pose, bday, cday, "symmetry", pair, s.baseline.toFixed(4), s.current.toFixed(4), s.delta.toFixed(4), ""]);
+    });
+    if (cmp.sway) {
+      var sw = cmp.sway;
+      row([cmp.pose, bday, cday, "sway", sw.landmark || "", sw.baseline.toFixed(5), sw.current.toFixed(5),
+        sw.delta.toFixed(5), "change_pct=" + sw.change_pct.toFixed(2)]);
+    }
+    return lines.join("\r\n") + "\r\n";
+  }
+  function downloadCsvReport(key) {
+    var p = poseData(key);
+    if (!p) return;
+    var idx = currentCmpIndices(p);
+    var cmp = compare(p, idx.bi, idx.ci);
+    var blob = new Blob(["\ufeff" + buildReportCsv(cmp)], {type: "text/csv;charset=utf-8"});
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = "saksin_report_" + cmp.pose + "_day" + cmp.baseline.day + "-day" + cmp.current.day + ".csv";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
   }
 
   // ---------- 렌더 ----------
@@ -643,7 +754,10 @@ SK_JS = r"""
       (cmp.sway ? ("Day " + cmp.baseline.day + " " + cmp.sway.baseline.toFixed(4) + " → Day " + cmp.current.day + " " + cmp.sway.current.toFixed(4) + " (" + (cmp.sway.change_pct >= 0 ? "+" : "") + cmp.sway.change_pct.toFixed(1) + "%)") : "측정 안 함");
 
     panel.querySelector('[data-role="sym"]').innerHTML = svgSymmetryBars(cmp.symmetry, cmp.baseline.day, cmp.current.day);
-    panel.querySelector('[data-role="romtable"]').innerHTML = romTable(p, cmp, threshold);
+    var top = topChangedJoints(cmp.angles, 3);
+    var topEl = panel.querySelector('[data-role="topJoints"]');
+    if (topEl) topEl.innerHTML = topJointsHtml(top);
+    panel.querySelector('[data-role="romtable"]').innerHTML = romTable(p, cmp, threshold, top);
   }
 
   function showPose(key) {
@@ -663,9 +777,10 @@ SK_JS = r"""
     var idx = currentCmpIndices(p);
     var cmp = compare(p, idx.bi, idx.ci);
     var payload = {
-      generated_by: "saksin-motion-diff v0.6", generated_at: new Date().toISOString(),
+      generated_by: "saksin-motion-diff v0.7", generated_at: new Date().toISOString(),
       pose: cmp.pose, name_ko: cmp.name_ko, name_en: cmp.name_en,
       baseline: cmp.baseline, current: cmp.current, day_span: cmp.day_span,
+      top_changed_joints: topChangedJoints(cmp.angles, 3),
       angles: cmp.angles, symmetry: cmp.symmetry, sway: cmp.sway,
       note: "Deltas against your own earlier session only. No scores, grades or targets. Synthetic sample data.",
       frames_per_session: DATA.frames_per_session, fps: DATA.fps, coordinate_space: DATA.coordinate_space
@@ -704,7 +819,9 @@ SK_JS = r"""
         return;
       }
       var dl = ev.target.closest ? ev.target.closest("button.report-dl") : null;
-      if (dl) downloadReport(key);
+      if (dl) { downloadReport(key); return; }
+      var dlCsv = ev.target.closest ? ev.target.closest("button.report-csv") : null;
+      if (dlCsv) downloadCsvReport(key);
     });
     panel.addEventListener("change", function (ev) {
       var tgt = ev.target;
@@ -716,22 +833,48 @@ SK_JS = r"""
     });
   });
 
-  // ---------- v0.6 비교 구간 자동 재생 / 일시정지 ----------
+  // ---------- v0.6 비교 구간 자동 재생 / 일시정지 · v0.7 속도/이동/키보드 ----------
   var playTimer = null;
   function allPairs(p) {
     var pairsList = [], n = p.days.length;
     for (var bi = 0; bi < n; bi++) for (var ci = 0; ci < n; ci++) if (bi !== ci) pairsList.push({bi: bi, ci: ci});
     return pairsList;
   }
-  function advancePair(key) {
+  function pairPosition(list, idx) {
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].bi === idx.bi && list[i].ci === idx.ci) return i;
+    }
+    return 0;
+  }
+  function stepPair(key, delta) {
     var p = poseData(key);
     if (!p) return;
-    var list = allPairs(p), idx = currentCmpIndices(p), pos = 0;
-    for (var i = 0; i < list.length; i++) {
-      if (list[i].bi === idx.bi && list[i].ci === idx.ci) { pos = i; break; }
-    }
-    state.cmp[key] = list[(pos + 1) % list.length];
+    var list = allPairs(p), idx = currentCmpIndices(p);
+    var pos = pairPosition(list, idx);
+    state.cmp[key] = list[(pos + delta + list.length) % list.length];
     renderPose(key);
+  }
+  function jumpPair(key, where) {
+    var p = poseData(key);
+    if (!p) return;
+    var list = allPairs(p);
+    if (!list.length) return;
+    state.cmp[key] = where === "last" ? list[list.length - 1] : list[0];
+    renderPose(key);
+  }
+  function advancePair(key) { stepPair(key, 1); }
+  function playIntervalMs() {
+    var sel = $("playSpeed");
+    var v = sel ? parseInt(sel.value, 10) : 1500;
+    return (isFinite(v) && v >= 300) ? v : 1500;
+  }
+  function playStatusText() {
+    var sec = playIntervalMs() / 1000;
+    return "재생 중 — 현재 포즈의 비교 구간을 " + sec + "초마다 자동으로 바꿉니다. ←/→ 키로도 이동할 수 있습니다.";
+  }
+  function restartPlayTimer() {
+    if (playTimer) { clearInterval(playTimer); playTimer = null; }
+    if (state.playing) playTimer = setInterval(function () { advancePair(state.pose); }, playIntervalMs());
   }
   function stopPlay() {
     if (playTimer) { clearInterval(playTimer); playTimer = null; }
@@ -741,7 +884,7 @@ SK_JS = r"""
       btn.textContent = "▶ 비교 구간 자동 재생";
       btn.setAttribute("aria-pressed", "false");
     }
-    if (st) st.textContent = "일시정지 — 비교 구간을 직접 고를 수 있습니다.";
+    if (st) st.textContent = "일시정지 — 비교 구간을 직접 고르거나 ←/→ 키로 이동할 수 있습니다.";
   }
   function togglePlay() {
     var btn = $("playBtn"), st = $("playStatus");
@@ -751,11 +894,34 @@ SK_JS = r"""
       btn.textContent = "⏸ 일시정지";
       btn.setAttribute("aria-pressed", "true");
     }
-    if (st) st.textContent = "재생 중 — 현재 포즈의 비교 구간을 1.5초마다 자동으로 바꿉니다.";
-    playTimer = setInterval(function () { advancePair(state.pose); }, 1500);
+    if (st) st.textContent = playStatusText();
+    restartPlayTimer();
   }
   var playBtn = $("playBtn");
   if (playBtn) playBtn.addEventListener("click", togglePlay);
+  var playSpeedSel = $("playSpeed");
+  if (playSpeedSel) playSpeedSel.addEventListener("change", function () {
+    restartPlayTimer();
+    var st = $("playStatus");
+    if (state.playing && st) st.textContent = playStatusText();
+  });
+  var playFirstBtn = $("playFirstBtn");
+  if (playFirstBtn) playFirstBtn.addEventListener("click", function () { jumpPair(state.pose, "first"); });
+  var playLastBtn = $("playLastBtn");
+  if (playLastBtn) playLastBtn.addEventListener("click", function () { jumpPair(state.pose, "last"); });
+  var playPrevBtn = $("playPrevBtn");
+  if (playPrevBtn) playPrevBtn.addEventListener("click", function () { stepPair(state.pose, -1); });
+  var playNextBtn = $("playNextBtn");
+  if (playNextBtn) playNextBtn.addEventListener("click", function () { stepPair(state.pose, 1); });
+  // v0.7 ←/→ 키보드로 비교 구간 이동 (입력·선택 요소에 포커스가 있을 때는 건너뜀)
+  document.addEventListener("keydown", function (ev) {
+    if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    var t = ev.target;
+    var tag = (t && t.tagName ? t.tagName : "").toLowerCase();
+    if (tag === "input" || tag === "select" || tag === "textarea" || (t && t.isContentEditable)) return;
+    if (ev.key === "ArrowLeft") { ev.preventDefault(); stepPair(state.pose, -1); }
+    else if (ev.key === "ArrowRight") { ev.preventDefault(); stepPair(state.pose, 1); }
+  });
 
   if (state.pose) showPose(state.pose);
 
@@ -852,6 +1018,14 @@ def render_html(meta: dict, reports: list[dict]) -> str:
             sway_note += (f" · Day {r['baseline'].get('day')} {sw['baseline']:.4f} → "
                           f"Day {r['latest'].get('day')} {sw['current']:.4f} ({sw['change_pct']:+.1f}%)")
 
+        top_joints = top_changed_joints(c["angles"], 3)
+        top_rank = {t["name"]: t["rank"] for t in top_joints}
+        top_inner = ("<span class='tj-label'>변화 큰 관절 Top 3</span> " + " ".join(
+            f"<span class='tj-badge' data-rank='{t['rank']}'><span class='tj-rank'>TOP{t['rank']}</span>"
+            f"{esc(t['name'])} <strong>{t['delta']:+.1f}°</strong></span>"
+            for t in top_joints
+        )) if top_joints else ""
+
         rom_rows = []
         for name, a in c["angles"].items():
             drifts = r["angle_drifts"][name]
@@ -861,8 +1035,10 @@ def render_html(meta: dict, reports: list[dict]) -> str:
             )
             delta_cls = "pos" if a["delta_mean"] >= 0 else "neg"
             rom_cls = "pos" if a["delta_rom"] <= 0 else "neg"
+            mark = (f" <span class='tj-mark' title='변화 큰 관절 Top {top_rank[name]}'>TOP{top_rank[name]}</span>"
+                    if name in top_rank else "")
             rom_rows.append(
-                f"<tr><td class='nowrap'><strong>{esc(name)}</strong></td>{cells}"
+                f"<tr><td class='nowrap'><strong>{esc(name)}</strong>{mark}</td>{cells}"
                 f"<td class='amount {delta_cls}'>{a['delta_mean']:+.1f}°</td>"
                 f"<td class='amount {rom_cls}'>{a['delta_rom']:+.1f}°</td></tr>"
             )
@@ -894,8 +1070,12 @@ def render_html(meta: dict, reports: list[dict]) -> str:
         <div>
           <h2>{esc(r['name_ko'])} <span style="font-size:12px;color:#667085;font-weight:500">{esc(r['name_en'])}</span></h2>
           <p class="sub" data-role="subtitle">Day {c['baseline']['day']} ({esc(c['baseline']['date'])}) → Day {c['current']['day']} ({esc(c['current']['date'])}) · 변화량(Δ)만 표시</p>
+          <div class="top-joints" data-role="topJoints" aria-live="polite">{top_inner}</div>
         </div>
-        <button type="button" class="btn report-dl">JSON 리포트 내려받기</button>
+        <div class="dl-group">
+          <button type="button" class="btn report-dl">JSON 리포트 내려받기</button>
+          <button type="button" class="btn ghost report-csv" title="현재 비교 구간의 각도·대칭·흔들림 델타를 CSV(UTF-8 BOM)로 내려받습니다">CSV 내려받기</button>
+        </div>
       </div>
       <div class="cmp-row"><span class="tb-label">비교 구간</span><span data-role="chips" class="cmp-chips">{''.join(chips)}</span></div>
       <div class="delta-legend" aria-label="변화량 범례">
@@ -963,7 +1143,7 @@ def render_html(meta: dict, reports: list[dict]) -> str:
 <body>
 <header class="top">
   <div class="wrap">
-    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.6</p>
+    <p class="eyebrow">sākṣin · motion diff — witness your own change · v0.7</p>
     <h1>오늘의 나를 어제의 나와 비교하기 <span class="tag">합성 샘플</span></h1>
     <p class="lead">점수·등급·이상적인 각도는 없습니다. Day 1 · Day 7 · Day 30 세션을 나란히 놓고 흔들림, 좌우 대칭, 가동범위(ROM)의 변화만 기록합니다. 영상은 저장되지 않습니다.</p>
   </div>
@@ -986,7 +1166,19 @@ def render_html(meta: dict, reports: list[dict]) -> str:
     <div id="poseTabs" class="pose-tabs">{''.join(tabs)}</div>
     <div class="play-row">
       <button type="button" class="btn" id="playBtn" aria-pressed="false">▶ 비교 구간 자동 재생</button>
-      <span class="play-status" id="playStatus" role="status" aria-live="polite">재생을 누르면 현재 포즈의 비교 구간(Day→Day)을 자동으로 순회합니다.</span>
+      <label class="play-speed">재생 속도
+        <select id="playSpeed" class="threshold-select" aria-label="자동 재생 속도">
+          <option value="1000">빠르게 (1초)</option>
+          <option value="1500" selected>보통 (1.5초)</option>
+          <option value="2500">느리게 (2.5초)</option>
+          <option value="4000">아주 느리게 (4초)</option>
+        </select>
+      </label>
+      <button type="button" class="btn ghost" id="playFirstBtn" aria-keyshortcuts="Home" title="첫 번째 비교 구간으로 이동">⏮ 처음</button>
+      <button type="button" class="btn ghost" id="playPrevBtn" aria-keyshortcuts="ArrowLeft" title="이전 비교 구간 (←)">← 이전</button>
+      <button type="button" class="btn ghost" id="playNextBtn" aria-keyshortcuts="ArrowRight" title="다음 비교 구간 (→)">다음 →</button>
+      <button type="button" class="btn ghost" id="playLastBtn" aria-keyshortcuts="End" title="마지막 비교 구간으로 이동">끝 ⏭</button>
+      <span class="play-status" id="playStatus" role="status" aria-live="polite">재생을 누르면 현재 포즈의 비교 구간(Day→Day)을 자동으로 순회합니다. ←/→ 키로도 이전·다음 비교 구간으로 이동할 수 있습니다.</span>
     </div>
   </section>
 {cards}
@@ -1000,8 +1192,10 @@ def render_html(meta: dict, reports: list[dict]) -> str:
       <li><strong>ROM (Range of Motion)</strong> — 한 세션 안에서 관절 각도의 최댓값 − 최솟값. 세션 간 차이는 <em>ROM 변화</em>로 표시.</li>
       <li><strong>기준(baseline)</strong> — 비교 구간의 첫 세션. 모든 변화량은 이 세션과의 차이입니다.</li>
       <li><strong>JSON 리포트</strong> — 선택한 포즈·비교 구간의 델타를 JSON 파일로 내려받아 직접 보관하거나 다른 도구에 연결할 수 있습니다.</li>
+      <li><strong>CSV 내려받기</strong> — 같은 비교 구간의 각도(평균·ROM 변화)·좌우 대칭·흔들림 델타를 한 줄씩 담은 CSV(UTF-8 BOM)로 Excel·스프레드시트에서 바로 열 수 있습니다.</li>
+      <li><strong>변화 큰 관절 Top 3</strong> — 현재 비교 구간에서 |Δ 각도|가 큰 관절 3개를 포즈 패널 위 배지와 ROM 표의 TOP 표시로 강조합니다 (좋고 나쁨이 아니라 크기 기준).</li>
     </ul>
-    <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다. <strong>큰 변화순</strong> 정렬과 <strong>변화 임계값</strong>으로 작은 변화를 숨기거나, <strong>비교 구간 자동 재생</strong>으로 여러 비교 쌍을 차례로 볼 수 있습니다.</p>
+    <p class="note">경고: 통증이 있거나 어지럽다면 연습을 멈추고 전문가와 상담하세요. 이 리포트는 진단이 아니며, 데이터는 합성(synthetic) 샘플입니다. <strong>큰 변화순</strong> 정렬과 <strong>변화 임계값</strong>으로 작은 변화를 숨기거나, <strong>비교 구간 자동 재생</strong>(속도 선택 · 처음/끝 이동 · ←/→ 키보드)으로 여러 비교 쌍을 차례로 볼 수 있습니다.</p>
   </section>
   {related_demos_nav("saksin-motion-diff")}
   <footer>
